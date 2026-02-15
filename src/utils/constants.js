@@ -294,6 +294,16 @@ export const CONSTANTS = Object.freeze({
             LINE: 'line',
             PIE: 'pie'
         }),
+        THEME: Object.freeze({
+            DARK: Object.freeze({
+                TEXT: CHART.DARK_COLOR,
+                GRID: CHART.DARK_GRID
+            }),
+            LIGHT: Object.freeze({
+                TEXT: CHART.LIGHT_COLOR,
+                GRID: CHART.LIGHT_GRID
+            })
+        }),
         DARK_COLOR: CHART.DARK_COLOR,
         LIGHT_COLOR: CHART.LIGHT_COLOR,
         DARK_GRID: CHART.DARK_GRID,

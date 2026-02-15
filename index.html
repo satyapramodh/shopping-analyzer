@@ -7,6 +7,8 @@
     
     <!-- Chart.js - Only external dependency -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <!-- Chart.js Sankey Plugin for flow visualization -->
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-sankey@0.12.0/dist/chartjs-chart-sankey.min.js"></script>
     
     <style>
         /* ========================================
@@ -386,6 +388,24 @@
                 <div class="value" id="ov-onlineSpent" style="color: #3b82f6;">$0.00</div>
                 <div class="sub" id="ov-onlineCount">0 Orders</div>
             </div>
+        </div>
+
+        <!-- Sankey Flow Chart -->
+        <div class="card" style="margin-bottom: 20px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                <h3 style="margin: 0;">Spending Flow by Department</h3>
+                <div class="controls" style="gap: 10px;">
+                    <select id="sankeyYearFilter" style="min-width: 120px;">
+                        <option value="all">All Years</option>
+                    </select>
+                    <button id="sankeyResetBtn" style="padding: 6px 12px; font-size: 0.85rem;">Reset View</button>
+                </div>
+            </div>
+            <p class="sub" style="margin-bottom: 10px;">Click on a department to drill down into products. Shows how your spending flows into categories.</p>
+            <div id="sankeyChartContainer" class="chart-container" style="height: 400px;">
+                <canvas id="sankeyChart"></canvas>
+            </div>
+            <div id="sankeyBreadcrumb" style="margin-top: 10px; font-size: 0.85rem; color: var(--text-muted);"></div>
         </div>
 
         <!-- Charts -->

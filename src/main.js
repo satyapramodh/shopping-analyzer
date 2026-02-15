@@ -397,17 +397,76 @@ class CostcoDashboardApp {
   buildFilterUI(data) {
     // Extract unique years
     const years = new Set();
+    const locations = new Map(); // state -> Set of locations
+
     data.forEach(record => {
       if (record.transactionDate) {
         const year = record.transactionDate.substring(0, 4);
         years.add(year);
       }
+      
+      // Extract location info
+      const warehouseName = record.warehouseName || record.location || 'Unknown';
+      const state = record.warehouseState || (record.isOnline ? 'Online' : 'Other');
+      
+      if (!locations.has(state)) {
+        locations.set(state, new Set());
+      }
+      locations.get(state).add(warehouseName);
     });
 
-    // TODO: Build year checkboxes in UI
+    // Render year checkboxes
+    const yearContainer = document.getElementById('yearFilter');
+    if (yearContainer) {
+      yearContainer.innerHTML = '';
+      Array.from(years).sort().reverse().forEach(year => {
+        const label = document.createElement('label');
+        label.innerHTML = `<input type="checkbox" value="${year}" checked> ${year}`;
+        yearContainer.appendChild(label);
+      });
+    }
+
+    // Render location checkboxes (grouped by state)
+    const locContainer = document.getElementById('locationFilter');
+    if (locContainer) {
+      locContainer.innerHTML = '';
+      
+      const sortedStates = Array.from(locations.keys()).sort();
+      sortedStates.forEach(state => {
+        const locs = Array.from(locations.get(state)).sort();
+        
+        // State header
+        const stateDiv = document.createElement('div');
+        stateDiv.style.marginBottom = '5px';
+        
+        const header = document.createElement('div');
+        header.style.fontWeight = 'bold';
+        header.style.fontSize = '0.85rem';
+        header.style.padding = '2px 5px';
+        header.style.background = 'rgba(128,128,128,0.1)';
+        header.textContent = `${state} (${locs.length})`;
+        stateDiv.appendChild(header);
+
+        // Location checkboxes
+        const content = document.createElement('div');
+        content.style.paddingLeft = '10px';
+        
+        locs.forEach(loc => {
+          const label = document.createElement('label');
+          const key = `${state}|${loc}`;
+          label.innerHTML = `<input type="checkbox" value="${key}" checked> ${loc}`;
+          content.appendChild(label);
+        });
+        
+        stateDiv.appendChild(content);
+        locContainer.appendChild(stateDiv);
+      });
+    }
+
     this.state.set('availableYears', Array.from(years).sort());
+    this.state.set('availableLocations', locations);
     
-    log.debug('Filter UI built', { yearCount: years.size });
+    log.debug('Filter UI built', { yearCount: years.size, stateCount: locations.size });
   }
 
   /**
@@ -419,9 +478,36 @@ class CostcoDashboardApp {
 
     const rawData = this.state.get('rawData', []);
     
-    // TODO: Get selected years and locations from UI
-    // For now, just use all data
-    const filtered = rawData;
+    // Get selected years
+    const selectedYears = new Set(
+      Array.from(document.querySelectorAll('#yearFilter input:checked'))
+        .map(cb => cb.value)
+    );
+    
+    // Get selected locations
+    const selectedLocs = new Set(
+      Array.from(document.querySelectorAll('#locationFilter input:checked'))
+        .map(cb => cb.value)
+    );
+
+    // Filter data
+    const filtered = rawData.filter(record => {
+      // Year filter
+      const year = record.transactionDate ? record.transactionDate.substring(0, 4) : 'Unknown';
+      if (selectedYears.size > 0 && !selectedYears.has(year)) {
+        return false;
+      }
+      
+      // Location filter
+      const warehouseName = record.warehouseName || record.location || 'Unknown';
+      const state = record.warehouseState || (record.isOnline ? 'Online' : 'Other');
+      const locKey = `${state}|${warehouseName}`;
+      if (selectedLocs.size > 0 && !selectedLocs.has(locKey)) {
+        return false;
+      }
+      
+      return true;
+    });
 
     this.state.set('filteredData', filtered);
     this.processData(filtered);
