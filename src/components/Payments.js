@@ -20,6 +20,7 @@ const log = logger.createChild('PaymentsComponent');
 export class PaymentsComponent extends BaseComponent {
   constructor() {
     super('Payments', 'payments');
+    this.cards = {};
     this.summary = null;
   }
 
@@ -97,13 +98,11 @@ export class PaymentsComponent extends BaseComponent {
    * @private
    */
   renderEmpty() {
-    if (this.cards) {
-      this.setText(this.cards.total, '0');
-      this.setText(this.cards.methodCount, '0');
-      this.setText(this.cards.topMethod, '-');
-      this.setText(this.cards.topAmount, '$0.00');
-      this.setText(this.cards.rewards, '$0.00');
-    }
+    this.setText(this.cards.total, '$0.00');
+    this.setText(this.cards.methodCount, '0');
+    this.setText(this.cards.topMethod, '-');
+    this.setText(this.cards.topAmount, '$0.00');
+    this.setText(this.cards.rewards, '$0.00');
     if (this.tableBody) {
       this.tableBody.innerHTML = '<tr><td colspan="5">No payment data</td></tr>';
     }
@@ -117,19 +116,11 @@ export class PaymentsComponent extends BaseComponent {
    */
   renderCards() {
     const { total, methods, rewards } = this.summary;
-    if (!this.cards) {
-      return;
-    }
     this.setText(this.cards.total, formatMoney(total));
     this.setText(this.cards.methodCount, String(methods.length));
     const top = methods[0];
-    if (top) {
-      this.setText(this.cards.topMethod, top.name);
-      this.setText(this.cards.topAmount, formatMoney(top.total));
-    } else {
-      this.setText(this.cards.topMethod, '-');
-      this.setText(this.cards.topAmount, '$0.00');
-    }
+    this.setText(this.cards.topMethod, top.name);
+    this.setText(this.cards.topAmount, formatMoney(top.total));
     this.setText(this.cards.rewards, formatMoney(rewards));
   }
 
@@ -138,10 +129,6 @@ export class PaymentsComponent extends BaseComponent {
    * @private
    */
   renderPieChart() {
-    if (!this.summary?.methods.length) {
-      this.chartService.destroyChart('payMethodChart');
-      return;
-    }
     const labels = this.summary.methods.slice(0, 6).map((method) => method.name);
     const data = this.summary.methods.slice(0, 6).map((method) => method.total);
     this.chartService.createChart('payMethodChart', 'doughnut', {
@@ -155,10 +142,6 @@ export class PaymentsComponent extends BaseComponent {
    * @private
    */
   renderHistoryChart() {
-    if (!this.summary?.methods.length) {
-      this.chartService.destroyChart('payHistoryChart');
-      return;
-    }
     const topMethods = this.summary.methods.slice(0, 5);
     const years = new Set();
     topMethods.forEach((method) => {
@@ -194,7 +177,7 @@ export class PaymentsComponent extends BaseComponent {
     }
     const rows = this.summary.methods.map((method) => {
       const share = this.summary.total ? ((method.total / this.summary.total) * 100) : 0;
-      const yearlyRows = (method.yearly || []).slice().reverse().map(([year, amount]) => `
+      const yearlyRows = method.yearly.slice().reverse().map(([year, amount]) => `
         <tr>
           <td style="padding-left:20px;">&rarr; ${method.name}</td>
           <td>${year}</td>
@@ -214,7 +197,7 @@ export class PaymentsComponent extends BaseComponent {
         ${yearlyRows}
       `;
     }).join('');
-    this.tableBody.innerHTML = rows || '<tr><td colspan="5">No payment data</td></tr>';
+    this.tableBody.innerHTML = rows;
   }
 
 }

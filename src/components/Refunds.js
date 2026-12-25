@@ -7,7 +7,7 @@
 import { BaseComponent } from './BaseComponent.js';
 import { logger } from '../utils/logger.js';
 import { formatMoney, formatDate } from '../utils/formatters.js';
-import { collectRefundInsights } from '../utils/dataTransforms.js';
+import { collectRefundInsights, safeNumber } from '../utils/dataTransforms.js';
 
 const log = logger.createChild('RefundsComponent');
 
@@ -71,7 +71,7 @@ export class RefundsComponent extends BaseComponent {
     }
 
     this.summary = collectRefundInsights(data);
-    this.renderCards();
+    this.renderCards(data);
     this.renderTables();
     this.renderChart();
   }
@@ -81,6 +81,7 @@ export class RefundsComponent extends BaseComponent {
    * @private
    */
   renderEmptyState() {
+    this.chartService.destroyChart('refundsDeptChart');
     if (this.returnsBody) {
       this.returnsBody.innerHTML = '<tr><td colspan="5">No returns</td></tr>';
     }
@@ -100,17 +101,19 @@ export class RefundsComponent extends BaseComponent {
    * Update KPI cards.
    * @private
    */
-  renderCards() {
-    if (!this.summary || !this.cards.totalReturned) {
+  renderCards(data) {
+    if (!this.cards.totalReturned) {
       return;
     }
-    const { totalReturned, returnCount, totalAdjustments, totalPurchases } = this.summary;
+    const { totalReturned, returnCount, totalAdjustments } = this.summary;
+    // Signed receipt totals already include returns and adjustments on exchanges.
+    const netSpend = data.reduce((sum, receipt) => sum + safeNumber(receipt.total), 0);
+    const totalPurchases = netSpend + totalReturned + totalAdjustments;
     this.cards.totalReturned.textContent = formatMoney(totalReturned);
     this.cards.returnCount.textContent = `${returnCount} Items`;
     this.cards.totalAdjustments.textContent = formatMoney(totalAdjustments);
     const rate = totalPurchases > 0 ? (totalReturned / totalPurchases) * 100 : 0;
     this.cards.rate.textContent = `${rate.toFixed(2)}%`;
-    const netSpend = totalPurchases - totalReturned - totalAdjustments;
     this.cards.netSpend.textContent = formatMoney(netSpend);
   }
 
@@ -119,16 +122,14 @@ export class RefundsComponent extends BaseComponent {
    * @private
    */
   renderTables() {
-    if (!this.summary) {
-      return;
-    }
     if (this.returnsBody) {
+      // Refund insights don't associate returns with purchase dates or holding periods.
       const rows = this.summary.returns.map((entry) => `
         <tr>
           <td>${entry.name}</td>
           <td>${entry.returnDate ? formatDate(entry.returnDate) : '-'}</td>
-          <td>${entry.buyDate ? formatDate(entry.buyDate) : '-'}</td>
-          <td>${entry.daysKept ? `${entry.daysKept} days` : '-'}</td>
+          <td>-</td>
+          <td>-</td>
           <td class="money">${formatMoney(entry.amount)}</td>
         </tr>
       `).join('');
@@ -153,9 +154,6 @@ export class RefundsComponent extends BaseComponent {
    * @private
    */
   renderChart() {
-    if (!this.summary) {
-      return;
-    }
     const labels = this.summary.byDepartment.map((dept) => dept.name);
     const values = this.summary.byDepartment.map((dept) => dept.amount);
     this.chartService.createChart('refundsDeptChart', 'bar', {

@@ -119,15 +119,9 @@ export class ProductSearchComponent extends BaseComponent {
    * @private
    */
   attachEventListeners() {
-    if (this.searchInput) {
-      this.searchInput.addEventListener('input', this.handleSearchChange);
-    }
-    if (this.sortSelect) {
-      this.sortSelect.addEventListener('change', this.handleSearchChange);
-    }
-    if (this.tableBody) {
-      this.tableBody.addEventListener('click', this.handleTableClick);
-    }
+    this.searchInput.addEventListener('input', this.handleSearchChange);
+    this.sortSelect.addEventListener('change', this.handleSearchChange);
+    this.tableBody.addEventListener('click', this.handleTableClick);
   }
 
   /**
@@ -145,10 +139,7 @@ export class ProductSearchComponent extends BaseComponent {
    */
   handleTableClick(event) {
     const row = event.target.closest('tr[data-item-id]');
-    if (!row) {
-      return;
-    }
-    const itemId = row.getAttribute('data-item-id');
+    const itemId = row?.dataset.itemId;
     const match = this.items.find((item) => item.id === itemId);
     if (match) {
       this.activeItem = match;
@@ -169,12 +160,8 @@ export class ProductSearchComponent extends BaseComponent {
     this.items = buildItemSummaries(data);
     this.updateTable();
 
-    if (this.activeItem) {
-      const refreshed = this.items.find((item) => item.id === this.activeItem.id);
-      if (refreshed) {
-        this.renderDetail(refreshed);
-      }
-    }
+    this.activeItem = this.items.find(item => item.id === this.activeItem?.id);
+    this.renderDetail(this.activeItem);
   }
 
   /**
@@ -182,12 +169,11 @@ export class ProductSearchComponent extends BaseComponent {
    * @private
    */
   renderEmptyState() {
-    if (this.tableBody) {
-      this.tableBody.innerHTML = '<tr><td colspan="6">Upload receipts to see product insights.</td></tr>';
-    }
-    if (this.detailPanel) {
-      this.detailPanel.style.display = 'none';
-    }
+    this.items = [];
+    this.filteredItems = [];
+    this.activeItem = null;
+    this.tableBody.innerHTML = '<tr><td colspan="6">Upload receipts to see product insights.</td></tr>';
+    this.detailPanel.style.display = 'none';
   }
 
   /**
@@ -195,11 +181,11 @@ export class ProductSearchComponent extends BaseComponent {
    * @private
    */
   updateTable() {
-    if (!this.tableBody) {
-      return;
+    if (!this.items.length) {
+      return this.renderEmptyState();
     }
-    const query = (this.searchInput?.value || '').toLowerCase().trim();
-    const sortMode = this.sortSelect?.value || 'spend';
+    const query = this.searchInput.value.toLowerCase().trim();
+    const sortMode = this.sortSelect.value;
 
     const filtered = this.items.filter((item) => {
       if (!query) {
@@ -255,7 +241,7 @@ export class ProductSearchComponent extends BaseComponent {
    * @private
    */
   getDepartmentLabel(item) {
-    if (!item || !Array.isArray(item.departments) || !item.departments.length) {
+    if (!item.departments.length) {
       return 'Unknown';
     }
     const labels = item.departments
@@ -277,7 +263,7 @@ export class ProductSearchComponent extends BaseComponent {
    * @private
    */
   getAveragePrice(item) {
-    if (!item || !item.unitCount) {
+    if (!item.unitCount) {
       return 0;
     }
     return item.totalSpent / item.unitCount;
@@ -289,7 +275,8 @@ export class ProductSearchComponent extends BaseComponent {
    * @private
    */
   renderDetail(item) {
-    if (!this.detailPanel || !item) {
+    if (!item) {
+      this.detailPanel.style.display = 'none';
       return;
     }
     this.detailPanel.style.display = 'block';
@@ -301,16 +288,15 @@ export class ProductSearchComponent extends BaseComponent {
     this.detailFields.refunds.textContent = formatMoney(item.totalRefunded);
     this.detailFields.refundCount.textContent = `${item.refundCount} Returned`;
     this.detailFields.netSpend.textContent = formatMoney(item.netSpend);
-    this.detailFields.effectivePrice.textContent = formatMoney(this.getAveragePrice(item));
+    const retained = item.unitCount - item.refundCount;
+    this.detailFields.effectivePrice.textContent = formatMoney(retained > 0 ? item.netSpend / retained : 0);
     this.detailFields.firstDate.textContent = item.firstPurchase ? formatDate(item.firstPurchase) : '-';
     this.detailFields.lastDate.textContent = item.lastPurchase ? formatDate(item.lastPurchase) : '-';
     this.detailFields.frequency.textContent = this.getFrequencyLabel(item);
     this.detailFields.minPrice.textContent = formatMoney(this.getExtremePrice(item, 'min'));
     this.detailFields.maxPrice.textContent = formatMoney(this.getExtremePrice(item, 'max'));
     this.detailFields.priceChange.textContent = this.getPriceChangeLabel(item);
-    if (this.detailFields.link) {
-      this.detailFields.link.href = `https://www.costco.com/s?keyword=${encodeURIComponent(item.id)}`;
-    }
+    this.detailFields.link.href = `https://www.costco.com/s?keyword=${encodeURIComponent(item.id)}`;
 
     this.renderPriceHistoryChart(item);
     this.renderVolumeChart(item);
@@ -328,7 +314,7 @@ export class ProductSearchComponent extends BaseComponent {
    */
   getFrequencyLabel(item) {
     const events = item.purchaseEvents;
-    if (!events || events.length < 2) {
+    if (events.length < 2) {
       return 'One-time purchase';
     }
     const first = events[0].date;
@@ -369,8 +355,8 @@ export class ProductSearchComponent extends BaseComponent {
     if (!events.length) {
       return '-';
     }
-    const first = events[0].price || 0;
-    const last = events[events.length - 1].price || 0;
+    const first = events[0].price;
+    const last = events[events.length - 1].price;
     const diff = last - first;
     const sign = diff > 0 ? '+' : '';
     return `${sign}${formatMoney(diff)}`;
@@ -402,7 +388,7 @@ export class ProductSearchComponent extends BaseComponent {
         return;
       }
       const key = getMonthKey(event.date.toISOString());
-      monthly.set(key, (monthly.get(key) || 0) + (event.quantity || 0));
+      monthly.set(key, (monthly.get(key) || 0) + event.quantity);
     });
     const labels = Array.from(monthly.keys()).sort();
     const values = labels.map((label) => monthly.get(label));
@@ -424,7 +410,7 @@ export class ProductSearchComponent extends BaseComponent {
         return;
       }
       const year = String(event.date.getFullYear());
-      yearly.set(year, (yearly.get(year) || 0) + (event.total || 0));
+      yearly.set(year, (yearly.get(year) || 0) + event.discountedTotal);
     });
     const labels = Array.from(yearly.keys()).sort();
     const values = labels.map((label) => yearly.get(label));
@@ -441,12 +427,12 @@ export class ProductSearchComponent extends BaseComponent {
    */
   renderCumulativeChart(item) {
     const labels = item.purchaseEvents.map((event) => event.date ? formatDate(event.date) : 'Unknown');
-    const originalValues = item.purchaseEvents.map((event) => event.total || 0);
-    const discountedValues = item.purchaseEvents.map((event) => event.discountedTotal ?? event.total ?? 0);
+    const originalValues = item.purchaseEvents.map((event) => event.total);
+    const discountedValues = item.purchaseEvents.map((event) => event.discountedTotal);
 
     const datasets = [{ label: 'Paid', data: discountedValues }];
     // Show original line only when at least one event had a discount
-    const hasAnyDiscount = item.purchaseEvents.some((event) => (event.discount || 0) > 0);
+    const hasAnyDiscount = item.purchaseEvents.some((event) => event.discount > 0);
     if (hasAnyDiscount) {
       datasets.unshift({
         label: 'Before Discount',
@@ -470,14 +456,9 @@ export class ProductSearchComponent extends BaseComponent {
    */
   renderTransactionsList(item) {
     const container = this.getContainer().querySelector('#pd-transactionsList');
-    if (!container) {
-      return;
-    }
     const rows = item.purchaseEvents.slice().reverse().map((event) => {
-      const qty = event.quantity || 1;
-      const discount = event.discount || 0;
-      const discountedTotal = event.discountedTotal ?? event.total ?? 0;
-      const paidPerUnit = qty ? discountedTotal / qty : discountedTotal;
+      const { discount, discountedTotal, quantity } = event;
+      const paidPerUnit = discountedTotal / quantity;
       const hasDiscount = discount > 0;
       const paidCell = hasDiscount
         ? `<span style="color:var(--success-color);font-weight:600;">▼ ${formatMoney(paidPerUnit)}</span>`
@@ -485,10 +466,10 @@ export class ProductSearchComponent extends BaseComponent {
       return `
       <tr>
         <td>${event.date ? formatDate(event.date) : '-'}</td>
-        <td>${event.warehouse || 'Unknown'}</td>
-        <td class="money">${formatMoney(event.price || 0)}</td>
-        <td>${event.quantity || 0}</td>
-        <td class="money">${formatMoney(event.total || 0)}</td>
+        <td>${event.warehouse}</td>
+        <td class="money">${formatMoney(event.price)}</td>
+        <td>${quantity}</td>
+        <td class="money">${formatMoney(event.total)}</td>
         <td class="money">${hasDiscount ? '-' + formatMoney(discount) : '-'}</td>
         <td class="money">${paidCell}</td>
       </tr>
@@ -519,25 +500,22 @@ export class ProductSearchComponent extends BaseComponent {
    */
   renderLocationsTable(item) {
     const tbody = this.getContainer().querySelector('#pd-locationTable tbody');
-    if (!tbody) {
-      return;
-    }
     const locationMap = new Map();
     item.purchaseEvents.forEach((event) => {
-      const wh = event.warehouse || 'Unknown';
+      const wh = event.warehouse;
       if (!locationMap.has(wh)) {
         locationMap.set(wh, { count: 0, totalSpent: 0, lastDate: null });
       }
       const loc = locationMap.get(wh);
       loc.count += 1;
-      loc.totalSpent += (event.discountedTotal ?? event.total ?? 0);
+      loc.totalSpent += event.discountedTotal;
       if (event.date && (!loc.lastDate || event.date > loc.lastDate)) {
         loc.lastDate = event.date;
       }
     });
     const sorted = Array.from(locationMap.entries()).sort((a, b) => b[1].totalSpent - a[1].totalSpent);
     tbody.innerHTML = sorted.map(([name, loc]) => {
-      const avg = loc.count ? loc.totalSpent / loc.count : 0;
+      const avg = loc.totalSpent / loc.count;
       return `
         <tr>
           <td>${name}</td>

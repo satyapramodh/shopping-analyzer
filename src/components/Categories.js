@@ -7,9 +7,49 @@
 import { BaseComponent } from './BaseComponent.js';
 import { logger } from '../utils/logger.js';
 import { formatMoney } from '../utils/formatters.js';
-import { buildCategorySummaries } from '../utils/dataTransforms.js';
+import { buildItemSummaries, getMonthKey } from '../utils/dataTransforms.js';
 
 const log = logger.createChild('CategoriesComponent');
+
+function summarizeDepartments(data) {
+  const departments = new Map();
+  for (const receipt of data) {
+    const month = getMonthKey(receipt.transactionDate);
+    const names = new Map();
+    if (!Array.isArray(receipt.itemArray)) continue;
+    for (const line of receipt.itemArray) {
+      if (line.departmentDescription) names.set(String(line.itemDepartmentNumber), line.departmentDescription);
+    }
+    // Match coupons and reversals on their own receipt before grouping by month.
+    for (const item of buildItemSummaries([receipt])) {
+      if (!item.departments.length) continue; // An unmatched coupon has no department.
+      const id = String(item.departments[0]);
+      if (!departments.has(id)) {
+        departments.set(id, {
+          id, name: `Dept ${id}`, spend: 0, refundAmount: 0, returnCount: 0,
+          monthly: new Map(), items: new Map()
+        });
+      }
+      const category = departments.get(id);
+      category.name = names.get(id) || category.name;
+      category.spend += item.netSpend;
+      if (item.refundCount) {
+        category.refundAmount += item.totalRefunded + Math.min(0, item.discountTotal);
+        category.returnCount += item.refundCount;
+      }
+      category.monthly.set(month, (category.monthly.get(month) || 0) + item.netSpend);
+      const product = category.items.get(item.id) || { id: item.id, name: item.name, total: 0, count: 0 };
+      product.total += item.netSpend;
+      product.count += item.unitCount - item.refundCount;
+      category.items.set(item.id, product);
+    }
+  }
+  return Array.from(departments.values(), category => ({
+    ...category,
+    monthly: Array.from(category.monthly.entries()).sort(([a], [b]) => a.localeCompare(b)),
+    items: Array.from(category.items.values()).sort((a, b) => b.total - a.total)
+  })).sort((a, b) => b.spend - a.spend);
+}
 
 /**
  * Categories component
@@ -71,9 +111,7 @@ export class CategoriesComponent extends BaseComponent {
    * @private
    */
   attachEvents() {
-    if (this.tableBody) {
-      this.tableBody.addEventListener('click', this.handleTableClick);
-    }
+    this.tableBody.addEventListener('click', this.handleTableClick);
   }
 
   /**
@@ -83,10 +121,7 @@ export class CategoriesComponent extends BaseComponent {
    */
   handleTableClick(event) {
     const row = event.target.closest('tr[data-category-id]');
-    if (!row) {
-      return;
-    }
-    const id = row.getAttribute('data-category-id');
+    const id = row?.dataset.categoryId;
     const match = this.categories.find((category) => category.id === id);
     if (match) {
       this.selectedCategory = match;
@@ -104,16 +139,10 @@ export class CategoriesComponent extends BaseComponent {
       return;
     }
 
-    this.categories = buildCategorySummaries(data);
+    this.categories = summarizeDepartments(data);
     this.renderTable();
-    if (this.selectedCategory) {
-      const refreshed = this.categories.find((category) => category.id === this.selectedCategory.id);
-      if (refreshed) {
-        this.renderDetail(refreshed);
-      }
-    } else {
-      this.resetDetailPanel();
-    }
+    this.selectedCategory = this.categories.find(category => category.id === this.selectedCategory?.id);
+    this.renderDetail(this.selectedCategory);
   }
 
   /**
@@ -121,9 +150,9 @@ export class CategoriesComponent extends BaseComponent {
    * @private
    */
   renderEmptyState() {
-    if (this.tableBody) {
-      this.tableBody.innerHTML = '<tr><td colspan="3">Upload receipts to view categories.</td></tr>';
-    }
+    this.categories = [];
+    this.selectedCategory = null;
+    this.tableBody.innerHTML = '<tr><td colspan="3">Upload receipts to view categories.</td></tr>';
     this.resetDetailPanel();
   }
 
@@ -132,9 +161,6 @@ export class CategoriesComponent extends BaseComponent {
    * @private
    */
   renderTable() {
-    if (!this.tableBody) {
-      return;
-    }
     this.tableBody.innerHTML = this.categories.map((category) => `
       <tr data-category-id="${category.id}" style="cursor:pointer">
         <td title="${category.name}" style="font-weight:bold; color:var(--accent-color)">${category.id}</td>
@@ -149,12 +175,8 @@ export class CategoriesComponent extends BaseComponent {
    * @private
    */
   resetDetailPanel() {
-    if (this.placeholder) {
-      this.placeholder.style.display = '';
-    }
-    if (this.detailContent) {
-      this.detailContent.classList.add('hidden');
-    }
+    this.placeholder.style.display = '';
+    this.detailContent.classList.add('hidden');
   }
 
   /**
@@ -167,12 +189,8 @@ export class CategoriesComponent extends BaseComponent {
       this.resetDetailPanel();
       return;
     }
-    if (this.placeholder) {
-      this.placeholder.style.display = 'none';
-    }
-    if (this.detailContent) {
-      this.detailContent.classList.remove('hidden');
-    }
+    this.placeholder.style.display = 'none';
+    this.detailContent.classList.remove('hidden');
     this.detailFields.title.textContent = category.name;
     this.detailFields.title.setAttribute('data-id', category.id);
     this.detailFields.total.textContent = formatMoney(category.spend);
@@ -193,11 +211,8 @@ export class CategoriesComponent extends BaseComponent {
    * @private
    */
   renderCategoryChart(category) {
-    const labels = category.monthly.map(([month]) => month).sort();
-    const values = labels.map((label) => {
-      const match = category.monthly.find(([month]) => month === label);
-      return match ? match[1] : 0;
-    });
+    const labels = category.monthly.map(([month]) => month);
+    const values = category.monthly.map(([, amount]) => amount);
     this.chartService.createChart('cat-monthlyChart', 'bar', {
       labels,
       datasets: [{ label: 'Monthly Spend', data: values }]
@@ -210,16 +225,12 @@ export class CategoriesComponent extends BaseComponent {
    * @private
    */
   renderTopProducts(category) {
-    if (!this.topProductsBody) {
-      return;
-    }
-    const rows = category.items.slice(0, 5).map((item) => `
+    this.topProductsBody.innerHTML = category.items.slice(0, 5).map((item) => `
       <tr>
         <td>${item.name}</td>
         <td class="money">${formatMoney(item.total)}</td>
       </tr>
     `).join('');
-    this.topProductsBody.innerHTML = rows || '<tr><td colspan="2">No products</td></tr>';
   }
 
   /**
@@ -228,16 +239,14 @@ export class CategoriesComponent extends BaseComponent {
    * @private
    */
   renderAllProducts(category) {
-    if (!this.allProductsBody) {
-      return;
-    }
-    const rows = category.items.map((item) => `
+    this.allProductsBody.innerHTML = category.items.map((item) => `
       <tr>
         <td>${item.name}</td>
+        <td>${item.id}</td>
         <td class="money">${formatMoney(item.total)}</td>
         <td>${item.count}</td>
+        <td class="money">${formatMoney(item.count > 0 ? item.total / item.count : 0)}</td>
       </tr>
     `).join('');
-    this.allProductsBody.innerHTML = rows || '<tr><td colspan="3">No data</td></tr>';
   }
 }

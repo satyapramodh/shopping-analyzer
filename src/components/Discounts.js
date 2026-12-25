@@ -80,6 +80,7 @@ export class DiscountsComponent extends BaseComponent {
    * @private
    */
   renderEmptyState() {
+    this.chartService.destroyChart('discountChart');
     if (this.tableBody) {
       this.tableBody.innerHTML = '<tr><td colspan="4">No discounts detected.</td></tr>';
     }
@@ -97,7 +98,7 @@ export class DiscountsComponent extends BaseComponent {
    * @private
    */
   renderCards() {
-    if (!this.summary || !this.cards.total) {
+    if (!this.cards.total) {
       return;
     }
     const { totalSaved, discountCount, topItems } = this.summary;
@@ -120,7 +121,7 @@ export class DiscountsComponent extends BaseComponent {
    * @private
    */
   renderTable() {
-    if (!this.tableBody || !this.summary) {
+    if (!this.tableBody) {
       return;
     }
     const rows = this.summary.topItems.map((item) => `
@@ -139,9 +140,6 @@ export class DiscountsComponent extends BaseComponent {
    * @private
    */
   renderChart() {
-    if (!this.summary) {
-      return;
-    }
     const labels = this.summary.topItems.map((item) => item.name);
     const data = this.summary.topItems.map((item) => item.total);
     this.chartService.createChart('discountChart', 'doughnut', {

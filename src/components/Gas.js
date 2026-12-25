@@ -96,6 +96,9 @@ export class GasComponent extends BaseComponent {
    * @private
    */
   renderCards() {
+    if (!this.cards.total) {
+      return;
+    }
     const summary = this.summary;
     this.cards.total.textContent = formatMoney(summary.totalSpent);
     this.cards.gallons.textContent = summary.totalGallons.toFixed(1);
