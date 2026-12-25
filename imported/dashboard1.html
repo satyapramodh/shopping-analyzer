@@ -596,8 +596,7 @@
         tr.appendChild(minMaxTd);
 
         // Increase %
-        const incPct =
-          min > 0 ? ((max - min) / min) * 100 : 0;
+        const incPct = ((max - min) / min) * 100;
 
         const pctTd = document.createElement("td");
         pctTd.className = incPct > 0 ? "pos" : "status";

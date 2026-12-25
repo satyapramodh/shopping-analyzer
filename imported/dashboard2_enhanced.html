@@ -569,8 +569,7 @@
                 name, itemNumber: key,
                 totalSpent: 0, 
                 totalUnits: 0, 
-                purchases: 0,
-                priceHistory: [] // Array of {date, price}
+                firstPrice: unitPrice, minPrice: unitPrice, maxPrice: unitPrice
               });
             }
             const stat = merch.itemStats.get(key);
@@ -579,28 +578,13 @@
             
             merch.totalUnits += unit;
 
-            // Only track positive purchases as "Visits" and "Price History"
-            // We exclude returns from price history to avoid skewed min/max stats
-            if (unit > 0 && amount > 0) {
-                stat.purchases += 1; 
-                stat.priceHistory.push({ date: date, price: unitPrice });
-            }
+            // Receipts are already chronological and non-purchases were filtered above.
+            stat.lastPrice = unitPrice;
+            stat.maxPrice = Math.max(stat.maxPrice, unitPrice);
+            stat.minPrice = Math.min(stat.minPrice, unitPrice);
           });
         }
       }
-    });
-
-    // Post-process itemStats to sort price history
-    merch.itemStats.forEach(stat => {
-        stat.priceHistory.sort((a, b) => a.date - b.date);
-        if (stat.priceHistory.length > 0) {
-            stat.firstPrice = stat.priceHistory[0].price;
-            stat.lastPrice = stat.priceHistory[stat.priceHistory.length - 1].price;
-            stat.maxPrice = Math.max(...stat.priceHistory.map(p => p.price));
-            stat.minPrice = Math.min(...stat.priceHistory.map(p => p.price));
-        } else {
-            stat.firstPrice = 0; stat.lastPrice = 0; stat.maxPrice = 0; stat.minPrice = 0;
-        }
     });
 
     return { merch, gas, allLocations, dateRangeStr };

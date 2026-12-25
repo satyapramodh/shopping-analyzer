@@ -6,6 +6,7 @@
 
 import { describe, it, expect, beforeEach } from '../setup.js';
 import { StateManager } from '../../src/core/StateManager.js';
+import { dedupeKey, mergeDeduped } from '../../src/core/receiptMerge.js';
 import { CalculationService } from '../../src/services/CalculationService.js';
 import { FilterService, YearFilter, LocationFilter } from '../../src/services/FilterService.js';
 import { formatMoney, formatPercent } from '../../src/utils/formatters.js';
@@ -209,36 +210,6 @@ describe('Integration: Data Flow', () => {
 
 });
 
-// ---------------------------------------------------------------------------
-// Deduplication helpers (extracted from CostcoDashboardApp for unit testing)
-// ---------------------------------------------------------------------------
-
-function dedupeKey(record) {
-  if (record.transactionBarcode) return `bc:${record.transactionBarcode}`;
-  if (record.orderNumber) return `on:${record.orderNumber}`;
-  return [
-    'comp',
-    record.transactionDateTime || record.transactionDate || '',
-    record.warehouseNumber ?? '',
-    record.registerNumber ?? '',
-    record.transactionNumber ?? '',
-    record.total ?? ''
-  ].join('|');
-}
-
-function mergeDeduped(existing, incoming) {
-  const seen = new Set(existing.map(r => dedupeKey(r)));
-  const toAdd = incoming.filter(r => {
-    const key = dedupeKey(r);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  return [...existing, ...toAdd];
-}
-
-// ---------------------------------------------------------------------------
-
 describe('Multi-file upload: deduplication', () => {
 
   const warehouseRecord = (barcode, total = 50) => ({
@@ -295,6 +266,11 @@ describe('Multi-file upload: deduplication', () => {
   });
 
   describe('mergeDeduped()', () => {
+    it('keeps equal purchases at distinct named warehouses without register numbers', () => {
+      const north = { transactionDate: '2026-01-10', total: 12, warehouseName: 'North' };
+      const south = { ...north, warehouseName: 'South' };
+      expect(mergeDeduped([north], [south, north])).to.deep.equal([north, south]);
+    });
     it('appends new records to an empty existing array', () => {
       const result = mergeDeduped([], [warehouseRecord('BC1'), warehouseRecord('BC2')]);
       expect(result).to.have.lengthOf(2);

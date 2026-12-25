@@ -269,16 +269,16 @@
 
     <!-- Navigation -->
     <div class="tabs">
-        <button class="tab-btn active" onclick="switchTab('overview')">Overview</button>
-        <button class="tab-btn" onclick="switchTab('products')">Product Search</button>
-        <button class="tab-btn" onclick="switchTab('categories')">Categories</button>
-        <button class="tab-btn" onclick="switchTab('discounts')">Discounts</button>
-        <button class="tab-btn" onclick="switchTab('refunds')">Refunds & Returns</button>
-        <button class="tab-btn" onclick="switchTab('gas')">Gas Station</button>
-        <button class="tab-btn" onclick="switchTab('payments')">Payments</button>
-        <button class="tab-btn" onclick="switchTab('price-analysis')">Price Analysis</button>
-        <button class="tab-btn" onclick="switchTab('analysis')">Deep Analysis</button>
-        <button class="tab-btn" onclick="switchTab('forecast')">Forecast</button>
+        <button class="tab-btn active" data-tab="overview">Overview</button>
+        <button class="tab-btn" data-tab="products">Product Search</button>
+        <button class="tab-btn" data-tab="categories">Categories</button>
+        <button class="tab-btn" data-tab="discounts">Discounts</button>
+        <button class="tab-btn" data-tab="refunds">Refunds & Returns</button>
+        <button class="tab-btn" data-tab="gas">Gas Station</button>
+        <button class="tab-btn" data-tab="payments">Payments</button>
+        <button class="tab-btn" data-tab="price-analysis">Price Analysis</button>
+        <button class="tab-btn" data-tab="analysis">Deep Analysis</button>
+        <button class="tab-btn" data-tab="forecast">Forecast</button>
     </div>
 
     <!-- TAB: OVERVIEW -->
@@ -882,14 +882,14 @@
             <div class="card">
                 <h3>Visits by Day of Week</h3>
                 <div class="chart-container">
-                    <canvas id="dowChart"></canvas>
+                    <canvas id="dowChart" role="img"></canvas>
                 </div>
                 <p class="sub" style="margin-top:10px">See which days you shop the most.</p>
             </div>
             <div class="card">
                 <h3>Visits by Hour</h3>
                 <div class="chart-container">
-                    <canvas id="hourChart"></canvas>
+                    <canvas id="hourChart" role="img"></canvas>
                 </div>
                 <p class="sub" style="margin-top:10px">Your preferred shopping times.</p>
             </div>
@@ -906,7 +906,7 @@
                 <h3>Tax Analysis</h3>
                 <div class="table-container">
                     <table id="taxTable">
-                        <thead><tr><th>Warehouse</th><th class="money">Total Tax</th><th class="money">Tax Rate (Est)</th></tr></thead>
+                        <thead><tr><th>Warehouse</th><th class="money">Total Tax</th><th class="money">Tax Rate (Est)</th><th>Visits</th></tr></thead>
                         <tbody></tbody>
                     </table>
                 </div>
@@ -1033,12 +1033,10 @@
     // --- SORTING ---
     document.addEventListener('DOMContentLoaded', () => {
         const tables = ['topSpendersTable', 'mostFrequentTable', 'productTable', 'pd-locationTable', 'taxTable', 'recurringTable', 'topDiscountsTable', 'rewardsTable', 'priceIncreaseTable', 'priceDecreaseTable', 'mostExpensiveTable', 'returnsTable', 'adjustmentsTable', 'cat-allProductsTable', 'cat-topProductsTable', 'categoryListTable'];
-        tables.forEach(id => makeTableSortable(id));
+        document.querySelectorAll(tables.map(id => `#${id}`).join(',')).forEach(makeTableSortable);
     });
 
-    function makeTableSortable(tableId) {
-        const table = document.getElementById(tableId);
-        if (!table) return;
+    function makeTableSortable(table) {
         const headers = table.querySelectorAll('th');
         
         headers.forEach((th, index) => {
@@ -1095,16 +1093,27 @@
     }
 
     // --- TABS ---
-    window.switchTab = (tabId) => {
+    function switchTab(tabId) {
         document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
         document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
         document.getElementById(tabId).classList.add('active');
-        document.querySelector(`button[onclick="switchTab('${tabId}')"]`).classList.add('active');
+        document.querySelector(`button[data-tab="${tabId}"]`).classList.add('active');
         // Clear category detail panel when switching tabs
         if (tabId === 'categories') {
             showCategoryDetail(null);
         }
-    };
+    }
+
+    document.addEventListener('click', event => {
+        const tab = event.target.closest('button[data-tab]');
+        if (tab) switchTab(tab.dataset.tab);
+
+        const product = event.target.closest('tr[data-product]');
+        if (product) {
+            if (product.closest('#forecast')) switchTab('products');
+            showProductDetail(product.dataset.product);
+        }
+    });
 
     // --- DATA LOADING ---
     document.getElementById('fileInput').addEventListener('change', async (e) => {
@@ -1299,10 +1308,10 @@
             header.style.background = "rgba(128,128,128,0.1)";
             header.style.cursor = "pointer";
             header.textContent = `${state} (${locations.length})`;
-            header.onclick = () => {
+            header.addEventListener('click', () => {
                 const content = stateDiv.querySelector('.state-content');
                 content.style.display = content.style.display === 'none' ? 'block' : 'none';
-            };
+            });
             stateDiv.appendChild(header);
 
             // Locations
@@ -1378,13 +1387,13 @@
         let totalSaved = 0;
         let discountCount = 0;
         let refundTotal = 0;
-        let refundCount = 0;
+        const visits = new Set();
+        const refundVisits = new Set();
         let gasPriceSum = 0;
-        let gasVisits = 0;
+        const gasVisits = new Set();
         let gasLocations = new Set();
         
         let onlineSpent = 0;
-        let onlineOrderCount = 0;
         
         itemMap.clear();
         deptMap.clear();
@@ -1396,13 +1405,13 @@
         const deptSpend = {};
         const dowCounts = {0:0, 1:0, 2:0, 3:0, 4:0, 5:0, 6:0}; // Sun-Sat
         const hourCounts = {};
-        const warehouseStats = {};
+        const warehouseStats = Object.create(null);
+        const statsFor = name => warehouseStats[name] ??= { spend: 0, tax: 0, visits: 0 };
         const yearlySubtotal = {};
         
         // Refund Analysis
         globalReturns = [];
         globalAdjustments = [];
-        const purchaseHistory = new Map(); // ItemID -> [{date, price, unit, warehouse}]
         const refundsByDept = {}; // DeptID -> { amount, count }
         const paymentStats = new Map(); // Key: MethodName -> { total: 0, count: 0, yearly: { year: 0 } }
 
@@ -1410,6 +1419,8 @@
         receipts.sort((a, b) => new Date(a.transactionDate) - new Date(b.transactionDate));
 
         receipts.forEach(r => {
+            const visit = r.originalReceipt || r;
+            visits.add(visit);
             const total = Number(r.total) || 0;
             const date = new Date(r.transactionDate);
             const monthKey = r.transactionDate.substring(0, 7); // YYYY-MM
@@ -1421,7 +1432,6 @@
             
             if (r.isOnline) {
                 onlineSpent += total;
-                onlineOrderCount++;
                 
                 // Add to Online Dept
                 const deptId = "Online";
@@ -1443,26 +1453,18 @@
             }
             
             // Refunds
-            if (total < 0 || r.transactionType === "Refund") {
-                refundCount++;
-                refundTotal += Math.abs(total);
+            if (visit.total < 0 || visit.transactionType === "Refund") {
+                refundVisits.add(visit);
+                refundTotal -= total;
             }
 
             // Monthly
             monthlySpend[monthKey] = (monthlySpend[monthKey] || 0) + total;
 
             // Warehouse
-            if (!warehouseStats[warehouse]) warehouseStats[warehouse] = { spend: 0, tax: 0, visits: 0 };
-            warehouseStats[warehouse].spend += total;
-            warehouseStats[warehouse].tax += (r.taxes || 0);
-            warehouseStats[warehouse].visits += 1;
-
-            // Time Analysis
-            if (!isNaN(date)) {
-                dowCounts[date.getDay()]++;
-                const hour = new Date(r.transactionDateTime || r.transactionDate).getHours();
-                if (!isNaN(hour)) hourCounts[hour] = (hourCounts[hour] || 0) + 1;
-            }
+            const stats = statsFor(warehouse);
+            stats.spend += total;
+            stats.tax += Number(r.taxes) || 0;
 
             // Gas check
             const isGas = r.receiptType === "Gas Station" || 
@@ -1476,11 +1478,10 @@
                     const amount = Number(t.amountTender) || 0;
                     
                     if (!paymentStats.has(method)) {
-                        paymentStats.set(method, { total: 0, count: 0, yearly: {} });
+                        paymentStats.set(method, { total: 0, yearly: {} });
                     }
                     const stats = paymentStats.get(method);
                     stats.total += amount;
-                    stats.count++;
                     
                     if (!stats.yearly[yearKey]) stats.yearly[yearKey] = { total: 0, gas: 0, merch: 0 };
                     stats.yearly[yearKey].total += amount;
@@ -1491,8 +1492,8 @@
             
             if (isGas) {
                 gasSpent += total;
-                gasVisits++;
-                gasLocations.add(warehouse);
+                gasVisits.add(visit);
+                gasLocations.add(normalizeLocation(visit.warehouseName));
                 gasMonthlySpend[monthKey] = (gasMonthlySpend[monthKey] || 0) + total;
 
                 // Gas Grades Logic
@@ -1577,7 +1578,7 @@
                     if (!deptMap.has(deptId)) {
                         deptMap.set(deptId, {
                             id: deptId,
-                            name: r.isOnline ? "Costco.com Online" : `Dept ${deptId}`, // Default name
+                            name: `Dept ${deptId}`,
                             spend: 0,
                             items: new Set(),
                             monthly: {},
@@ -1613,7 +1614,7 @@
                     // Price History (only if positive purchase)
                     if (amount > 0 && unit > 0) {
                         // Use explicit unit price if available (from detailed online data), otherwise calculate
-                        const unitPrice = i.unitPrice || (amount / unit);
+                        const unitPrice = i.unitPrice > 0 ? Number(i.unitPrice) : amount / unit;
                         
                         item.prices.push({
                             date: date,
@@ -1622,14 +1623,6 @@
                             warehouse: warehouse
                         });
                         
-                        // Add to local history for refund matching
-                        if (!purchaseHistory.has(id)) purchaseHistory.set(id, []);
-                        purchaseHistory.get(id).push({
-                            date: date,
-                            price: unitPrice,
-                            unit: unit,
-                            warehouse: warehouse
-                        });
                     } else if (amount < 0) {
                         // Refund Logic
                         const refundDate = new Date(r.refundDate || r.transactionDate);
@@ -1638,7 +1631,7 @@
                         const absAmount = Math.max(0, grossAmount - reversed);
                         reversals.set(id, Math.max(0, reversed - grossAmount));
                         const absUnit = Math.abs(unit);
-                        const history = purchaseHistory.get(id) || [];
+                        const history = item.prices;
                         
                         // In standalone mode the receipt stays on its actual date.
                         // Only estimate a purchase date locally when matching is unavailable.
@@ -1659,16 +1652,12 @@
                             });
 
                             // Dept Aggregation
-                            const deptId = i.itemDepartmentNumber || "Other";
                             if (!refundsByDept[deptId]) refundsByDept[deptId] = { amount: 0, count: 0 };
                             refundsByDept[deptId].amount += absAmount;
                             refundsByDept[deptId].count += absUnit;
 
-                            if (deptMap.has(deptId)) {
-                                const d = deptMap.get(deptId);
-                                d.refundAmount += absAmount;
-                                d.returnCount += absUnit;
-                            }
+                            dStats.refundAmount += absAmount;
+                            dStats.returnCount += absUnit;
                         } else {
                             // Price Adjustment
                             // Try to find what item this belongs to (most recent purchase)
@@ -1686,15 +1675,28 @@
             }
         });
 
+        // Attribute money to the purchase, but count the actual trip only once.
+        let onlineOrderCount = 0;
+        for (const visit of visits) {
+            if (visit.isOnline) onlineOrderCount++;
+            statsFor(normalizeLocation(visit.warehouseName)).visits++;
+            const when = new Date(visit.transactionDateTime || `${visit.transactionDate}T00:00:00`);
+            if (!isNaN(when)) {
+                dowCounts[when.getDay()]++;
+                const hour = when.getHours();
+                hourCounts[hour] = (hourCounts[hour] || 0) + 1;
+            }
+        }
+
         // Update UI
         document.getElementById('ov-totalSpent').textContent = formatMoney(totalSpent);
         document.getElementById('ov-itemCount').textContent = `${itemCount.toLocaleString()} Items`;
-        document.getElementById('ov-visits').textContent = receipts.length;
-        document.getElementById('ov-avgVisit').textContent = `Avg ${formatMoney(receipts.length ? totalSpent/receipts.length : 0)} / trip`;
+        document.getElementById('ov-visits').textContent = visits.size;
+        document.getElementById('ov-avgVisit').textContent = `Avg ${formatMoney(visits.size ? totalSpent/visits.size : 0)} / trip`;
         document.getElementById('ov-gasSpent').textContent = formatMoney(gasSpent);
         document.getElementById('ov-gasGallons').textContent = `${gasGallons.toFixed(1)} Gallons`;
         document.getElementById('ov-refunds').textContent = formatMoney(refundTotal);
-        document.getElementById('ov-refundCount').textContent = `${refundCount} Returns`;
+        document.getElementById('ov-refundCount').textContent = `${refundVisits.size} Returns`;
         
         document.getElementById('ov-onlineSpent').textContent = formatMoney(onlineSpent);
         document.getElementById('ov-onlineCount').textContent = `${onlineOrderCount} Orders`;
@@ -1702,35 +1704,51 @@
         renderOverviewCharts(monthlySpend, deptSpend);
         renderRewardsTable(yearlySubtotal);
         renderTopLists();
-        renderProductTable(); // Initial render of product table
+        showProductDetail(null);
+        renderProductTable();
         renderCategoryTab(); // New Category Tab
         renderAnalysisCharts(dowCounts, hourCounts, warehouseStats);
         renderRecurringAnalysis();
         renderDiscountsTab(totalSaved, discountCount);
         renderRefundsTab(globalReturns, globalAdjustments, totalSpent, refundsByDept);
-        renderGasTab(gasSpent, gasGallons, gasPriceSum, gasVisits, gasLocations, gasMonthlySpend);
+        renderGasTab(gasSpent, gasGallons, gasPriceSum, gasVisits.size, gasLocations, gasMonthlySpend);
         renderPaymentsTab(paymentStats);
         renderPriceAnalysisTab();
         renderForecastTab();
     }
 
     // --- CATEGORY TAB LOGIC ---
+    const categoryBody = document.querySelector('#categoryListTable tbody');
+    let categoryRows = [];
+
+    categoryBody.addEventListener('click', event => {
+        const row = event.target.closest('tr[data-category]');
+        if (!row || event.target.closest('[data-edit-name]')) return;
+        showCategoryDetail(categoryRows[row.dataset.category]);
+    });
+
+    categoryBody.addEventListener('change', event => {
+        const row = event.target.closest('tr');
+        const department = categoryRows[row.dataset.category];
+        department.name = event.target.value;
+        const title = document.getElementById('cat-title');
+        if (title.dataset.id === String(department.id)) title.textContent = department.name;
+    });
+
     function renderCategoryTab() {
-        const tbody = document.querySelector('#categoryListTable tbody');
-        const sortedDepts = Array.from(deptMap.values()).sort((a,b) => b.spend - a.spend);
+        categoryRows = Array.from(deptMap.values()).sort((a,b) => b.spend - a.spend);
 
         // Clear detail panel when rendering tab
         showCategoryDetail(null);
 
-        tbody.innerHTML = sortedDepts.map(d => `
-            <tr onclick="showCategoryDetail('${d.id}')" style="cursor:pointer">
+        categoryBody.innerHTML = categoryRows.map((d, index) => `
+            <tr data-category="${index}" style="cursor:pointer">
                 <td title="View Details" style="color:var(--accent-color); text-decoration:underline; font-weight:bold;">${d.id}</td>
-                <td onclick="event.stopPropagation()">
-                    <input type="text" value="${d.name}" 
-                        onchange="updateCategoryName('${d.id}', this.value)"
+                <td data-edit-name>
+                    <input type="text" value="${d.name}"
                         style="width:100%; border:none; background:transparent; color:inherit; font-weight:bold;">
                     <div style="font-size:0.75rem; color:var(--text-muted)">
-                        Ex: ${getTopItemsForDept(d.id).slice(0,3).join(', ')}
+                        Ex: ${getTopItemsForDept(d).slice(0,3).join(', ')}
                     </div>
                 </td>
                 <td class="money">${formatMoney(d.spend)}</td>
@@ -1738,37 +1756,17 @@
         `).join('');
     }
 
-    function getTopItemsForDept(deptId) {
-        const d = deptMap.get(deptId);
-        if (!d) return [];
+    function getTopItemsForDept(d) {
         return Array.from(d.items)
             .map(id => itemMap.get(id))
             .sort((a,b) => b.totalSpent - a.totalSpent)
             .map(i => i.name);
     }
 
-    window.updateCategoryName = (id, newName) => {
-        let d = deptMap.get(id);
-        if (!d && !isNaN(id)) d = deptMap.get(Number(id));
-
-        if (d) {
-            d.name = newName;
-            // Refresh detail view if open
-            const title = document.getElementById('cat-title');
-            if (title && title.getAttribute('data-id') == id) {
-                title.textContent = newName;
-            }
-        }
-    };
-
-    window.showCategoryDetail = (id) => {
-        const panel = document.getElementById('categoryDetailPanel');
-        const placeholder = document.getElementById('cat-placeholder');
-        const content = document.getElementById('cat-content');
-        if (!id) {
-            // Show placeholder, hide content
-            if (placeholder) placeholder.style.display = '';
-            if (content) content.classList.add('hidden');
+    function showCategoryDetail(d) {
+        document.getElementById('cat-placeholder')?.classList.toggle('hidden', Boolean(d));
+        document.getElementById('cat-content')?.classList.toggle('hidden', !d);
+        if (!d) {
             // Clear content fields
             document.getElementById('cat-title').textContent = 'Category Name';
             document.getElementById('cat-title').removeAttribute('data-id');
@@ -1783,16 +1781,9 @@
             return;
         }
         
-        let d = deptMap.get(id);
-        if (!d && !isNaN(id)) d = deptMap.get(Number(id));
-        
-        if (!d) return;
-        // Hide placeholder, show content
-        if (placeholder) placeholder.style.display = 'none';
-        if (content) content.classList.remove('hidden');
         const title = document.getElementById('cat-title');
         title.textContent = d.name;
-        title.setAttribute('data-id', id);
+        title.setAttribute('data-id', d.id);
         document.getElementById('cat-total').textContent = formatMoney(d.spend);
         
         // Refund Stats
@@ -1989,9 +1980,7 @@
             if (sortMode === 'count') return b.count - a.count;
             const priceA = averagePrice(a);
             const priceB = averagePrice(b);
-            if (sortMode === 'priceDesc') return priceB - priceA;
-            if (sortMode === 'priceAsc') return priceA - priceB;
-            return 0;
+            return sortMode === 'priceDesc' ? priceB - priceA : priceA - priceB;
         });
 
         // Limit to 50 for performance
@@ -2001,7 +1990,7 @@
         tbody.innerHTML = displayItems.map(i => {
             const avgPrice = averagePrice(i);
             return `
-            <tr onclick="showProductDetail('${i.id}')" style="cursor:pointer">
+            <tr data-product="${i.id}" style="cursor:pointer">
                 <td>${i.id}</td>
                 <td>${i.name}</td>
                 <td class="money">${formatMoney(avgPrice)}</td>
@@ -2012,11 +2001,21 @@
         `}).join('');
     }
 
-    window.showProductDetail = (id) => {
-        const item = itemMap.get(id);
-        if (!item) return;
+    // Called only for two or more positive purchases in chronological order.
+    function daysPerUnit(purchases) {
+        const elapsed = purchases.at(-1).date - purchases[0].date;
+        let consumed = 0;
+        for (let i = 0; i < purchases.length - 1; i++) consumed += purchases[i].unit;
+        return elapsed / 86400000 / consumed;
+    }
 
+    function showProductDetail(id) {
+        const item = itemMap.get(id);
         const panel = document.getElementById('productDetailPanel');
+        if (!item) {
+            panel.style.display = 'none';
+            return;
+        }
         panel.style.display = 'block';
         panel.scrollIntoView({ behavior: 'smooth' });
 
@@ -2064,15 +2063,7 @@
             
             // Frequency
             if (prices.length > 1) {
-                const daysSpan = (prices[prices.length-1].date - prices[0].date) / (1000 * 60 * 60 * 24);
-                
-                let consumedUnits = 0;
-                for (let k = 0; k < prices.length - 1; k++) {
-                    consumedUnits += (prices[k].unit || 1);
-                }
-                if (consumedUnits === 0) consumedUnits = 1;
-
-                const avgDaysPerUnit = daysSpan / consumedUnits;
+                const avgDaysPerUnit = daysPerUnit(prices);
                 document.getElementById('pd-frequency').textContent = `Every ~${Math.round(avgDaysPerUnit)} days/unit`;
             } else {
                 document.getElementById('pd-frequency').textContent = "One-time purchase";
@@ -2112,25 +2103,20 @@
             const start = new Date(prices[0].date);
             const end = new Date(prices[prices.length-1].date);
             // Normalize to start of month
-            start.setDate(1);
+            start.setUTCDate(1);
             
             // Generate all months
             let curr = new Date(start);
             while (curr <= end) {
                 const k = curr.toISOString().substring(0, 7);
                 volMap[k] = 0;
-                curr.setMonth(curr.getMonth() + 1);
+                curr.setUTCMonth(curr.getUTCMonth() + 1);
             }
         }
 
         prices.forEach(p => {
             const k = p.date.toISOString().substring(0, 7); // YYYY-MM
-            if (volMap.hasOwnProperty(k)) {
-                volMap[k] += (p.unit || 1);
-            } else {
-                // Handle edge case if date range logic missed something or single date
-                volMap[k] = (volMap[k] || 0) + (p.unit || 1);
-            }
+            volMap[k] += p.unit;
         });
         const sortedVols = Object.keys(volMap).sort();
         createChart('pd-volumeChart', 'bar', {
@@ -2232,16 +2218,14 @@
                 <tbody>
                     ${yearTrans.map(p => {
                         const total = p.price * p.unit;
-                        const isRefund = total < 0;
-                        const colorStyle = isRefund ? 'color:var(--success-color)' : '';
                         return `
                         <tr>
                             <td style="padding:8px 12px">${p.date.toLocaleDateString()}</td>
                             <td style="padding:8px 12px">${p.warehouse}</td>
                             <td style="padding:8px 12px; text-align:right" class="money">${formatMoney(p.price)}</td>
                             <td style="padding:8px 12px; text-align:center">${p.unit}</td>
-                            <td style="padding:8px 12px; text-align:right; ${colorStyle}" class="money">
-                                ${formatMoney(total)} ${isRefund ? '(Credit)' : ''}
+                            <td style="padding:8px 12px; text-align:right" class="money">
+                                ${formatMoney(total)}
                             </td>
                         </tr>
                     `}).join('')}
@@ -2256,7 +2240,7 @@
         // Location Table
         const locStats = {};
         prices.forEach(p => {
-            const key = p.warehouse || "Unknown";
+            const key = p.warehouse;
             if (!locStats[key]) {
                 locStats[key] = { 
                     name: key,
@@ -2286,28 +2270,15 @@
 
     // --- ANALYSIS CHARTS ---
     function renderAnalysisCharts(dow, hours, warehouses) {
-        // Day of Week
+        function visitChart(id, labels, counts, backgroundColor) {
+            const data = labels.map((_, i) => counts[i] || 0);
+            const summary = labels.map((label, i) => `${label}: ${data[i]}`).join(', ');
+            document.getElementById(id).setAttribute('aria-label', `Visits: ${summary}`);
+            createChart(id, 'bar', { labels, datasets: [{ label: 'Visits', data, backgroundColor }] });
+        }
         const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-        createChart('dowChart', 'bar', {
-            labels: days,
-            datasets: [{
-                label: 'Visits',
-                data: [0,1,2,3,4,5,6].map(d => dow[d]),
-                backgroundColor: '#10b981'
-            }]
-        });
-
-        // Hours
-        const hourLabels = Array.from({length: 24}, (_, i) => `${i}:00`);
-        const hourData = Array.from({length: 24}, (_, i) => hours[i] || 0);
-        createChart('hourChart', 'bar', {
-            labels: hourLabels,
-            datasets: [{
-                label: 'Visits',
-                data: hourData,
-                backgroundColor: '#f59e0b'
-            }]
-        });
+        visitChart('dowChart', days, dow, '#10b981');
+        visitChart('hourChart', Array.from({length: 24}, (_, i) => `${i}:00`), hours, '#f59e0b');
 
         // Warehouse Spend
         const whSorted = Object.entries(warehouses).sort((a,b) => b[1].spend - a[1].spend);
@@ -2329,6 +2300,7 @@
                 <td>${name}</td>
                 <td class="money">${formatMoney(s.tax)}</td>
                 <td class="money">${rate.toFixed(2)}%</td>
+                <td>${s.visits}</td>
             </tr>
         `}).join('');
     }
@@ -2341,19 +2313,9 @@
             const purchases = i.prices.sort((a,b) => a.date - b.date);
             if (purchases.length < 2) return null;
 
-            const first = purchases[0].date;
             const last = purchases[purchases.length - 1].date;
-            const daysSpan = (last - first) / (1000 * 60 * 60 * 24);
-            
-            let consumedUnits = 0;
-            for (let k = 0; k < purchases.length - 1; k++) {
-                consumedUnits += (purchases[k].unit || 1);
-            }
-            if (consumedUnits === 0) consumedUnits = 1;
-
-            const avgDaysPerUnit = daysSpan / consumedUnits;
-            
-            const lastUnits = purchases[purchases.length - 1].unit || 1;
+            const avgDaysPerUnit = daysPerUnit(purchases);
+            const lastUnits = purchases[purchases.length - 1].unit;
             const nextDate = new Date(last);
             nextDate.setDate(nextDate.getDate() + (avgDaysPerUnit * lastUnits));
             
@@ -2891,7 +2853,7 @@
                 if (idDisplay.length > 20) idDisplay = r.id.substring(0, 20) + '...';
 
                 return `
-                <tr onclick="showProductDetail('${r.primaryId}')" style="cursor:pointer">
+                <tr data-product="${r.primaryId}" style="cursor:pointer">
                     <td>
                         <div style="font-weight:bold">${r.name}</div>
                         <div style="font-size:0.8em; color:var(--text-muted)" title="${r.id}">${idDisplay}</div>

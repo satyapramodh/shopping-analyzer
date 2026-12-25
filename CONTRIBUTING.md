@@ -283,7 +283,7 @@ const filtered = pipeline.apply(data);
 ### Test Structure
 
 ```javascript
-import { expect } from 'chai'; // Available globally in test-runner.html
+import { describe, it, expect, beforeEach, afterEach } from '../setup.js';
 
 describe('MyService', () => {
   let service;
@@ -315,20 +315,14 @@ describe('MyService', () => {
 
 ### Test Coverage Requirements
 
-- **Minimum**: 80% coverage for new code
-- **Critical Paths**: 100% coverage required
+- **Production JavaScript**: 100% lines, statements, functions and branches
 - **Error Handling**: All error paths tested
 
 ### Running Tests
 
 ```bash
-# Start dev server
-python -m http.server 8000
-
-# Open test runner
-http://localhost:8000/test-runner.html
-
-# All tests must pass before submitting PR
+npm ci
+npm run coverage
 ```
 
 ## Commit Guidelines

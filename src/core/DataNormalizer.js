@@ -68,8 +68,11 @@ export class DataNormalizer {
     return (
       normalized &&
       typeof normalized === 'object' &&
-      normalized.transactionDate &&
-      typeof normalized.total === 'number'
+      typeof normalized.transactionDate === 'string' &&
+      normalized.transactionDate.length > 0 &&
+      typeof normalized.total === 'number' &&
+      Array.isArray(normalized.itemArray) &&
+      Array.isArray(normalized.tenderArray)
     );
   }
 
@@ -107,15 +110,15 @@ export class DataNormalizer {
       const normalized = {
         ...specificData,
         // Ensure required fields exist
-        transactionDate: specificData.transactionDate || '',
-        transactionDateTime: specificData.transactionDateTime || specificData.transactionDate || '',
+        transactionDate: specificData.transactionDate || specificData.transactionDateTime?.slice(0, 10),
+        transactionDateTime: specificData.transactionDateTime || specificData.transactionDate,
         transactionType: specificData.transactionType || 'Sales',
         warehouseName: specificData.warehouseName || 'Unknown',
         total: specificData.total || 0,
-        subTotal: specificData.subTotal || specificData.total || 0,
+        subTotal: specificData.subTotal ?? specificData.total ?? 0,
         taxes: specificData.taxes || 0,
-        itemArray: specificData.itemArray || [],
-        tenderArray: specificData.tenderArray || []
+        itemArray: specificData.itemArray ?? [],
+        tenderArray: specificData.tenderArray ?? []
       };
 
       // Validate the normalized record
@@ -241,11 +244,10 @@ export class OnlineOrderNormalizer extends DataNormalizer {
     });
 
     return {
-      transactionDate: (record.orderPlacedDate || record.orderedDate || '').substring(0, 10),
       transactionDateTime: record.orderPlacedDate || record.orderedDate,
       warehouseName: 'Costco.com',
       total: record.orderTotal || 0,
-      subTotal: record.merchandiseTotal || record.orderTotal || 0,
+      subTotal: record.merchandiseTotal,
       taxes: (record.uSTaxTotal1 || 0) + (record.foreignTaxTotal1 || 0),
       itemArray: items,
       isOnline: true,
@@ -269,7 +271,6 @@ export class OnlineOrderNormalizer extends DataNormalizer {
     const avgPrice = total / itemCount;
 
     return {
-      transactionDate: (record.orderPlacedDate || record.orderedDate || '').substring(0, 10),
       transactionDateTime: record.orderPlacedDate || record.orderedDate,
       warehouseName: 'Costco.com',
       total: total,
@@ -321,31 +322,9 @@ export class WarehouseReceiptNormalizer extends DataNormalizer {
     return {
       ...record,
       isOnline: false,
-      // Ensure itemArray and tenderArray exist
-      itemArray: record.itemArray || [],
-      tenderArray: record.tenderArray || [],
       // Normalize transaction type
       transactionType: record.transactionType || (record.total < 0 ? 'Refund' : 'Sales')
     };
-  }
-
-  /**
-   * Validate warehouse receipt
-   * @protected
-   * @param {Object} normalized - Normalized record
-   * @returns {boolean} True if valid
-   */
-  validateNormalized(normalized) {
-    // Call parent validation
-    if (!super.validateNormalized(normalized)) {
-      return false;
-    }
-
-    // Warehouse receipts should have warehouse info
-    return !!(
-      normalized.warehouseName ||
-      normalized.warehouseNumber
-    );
   }
 }
 
@@ -389,20 +368,16 @@ export class CompositeNormalizer extends DataNormalizer {
   }
 
   /**
-   * Find the first normalizer that can handle the record and use it
-   * @protected
+   * Delegate extraction and validation to the first matching normalizer.
    * @param {Object} record - Raw record
-   * @returns {Object} Extracted data
+   * @returns {Object|null} Normalized record or null if no normalizer matched
    */
-  extractSpecificData(record) {
+  normalize(record) {
     for (const normalizer of this.normalizers) {
-      if (normalizer.canHandle(record)) {
-        log.debug(`Using ${normalizer.name} for record`);
-        return normalizer.extractSpecificData(record);
-      }
+      const result = normalizer.normalize(record);
+      if (result !== null) return result;
     }
-
-    throw new DataValidationError('No normalizer could handle this record', { record });
+    return null;
   }
 
   /**

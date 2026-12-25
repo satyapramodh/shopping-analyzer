@@ -92,11 +92,16 @@ export class AnalysisComponent extends AnalyticsComponent {
     const hourCounts = Array(24).fill(0);
     const warehouseStats = Object.create(null);
 
+    const visits = new Set();
     data.forEach(record => {
-      const date = receiptDay(record);
-      if (date) dowCounts[date.getUTCDay()]++;
-      const time = /[T ]([01]\d|2[0-3]):/.exec(record.transactionDateTime);
-      if (time) hourCounts[Number(time[1])]++;
+      const visit = record.originalReceipt || record;
+      if (!visits.has(visit)) {
+        visits.add(visit);
+        const date = receiptDay(visit);
+        if (date) dowCounts[date.getUTCDay()]++;
+        const time = /[T ]([01]\d|2[0-3]):/.exec(visit.transactionDateTime);
+        if (time) hourCounts[Number(time[1])]++;
+      }
 
       // Warehouse stats
       const warehouse = record.warehouseName || record.location || 'Unknown';

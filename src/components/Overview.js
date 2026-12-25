@@ -297,7 +297,8 @@ export class OverviewComponent extends BaseComponent {
         const dept = flows[elements[0]?.index]?.deptId;
         if (!dept) return;
         this.selectedDept = dept;
-        this.renderSankeyChart();
+        // Chart.js still dispatches the click to plugins after this callback.
+        queueMicrotask(() => this.renderSankeyChart());
       }
     });
   }

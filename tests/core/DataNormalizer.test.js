@@ -62,6 +62,14 @@ describe('DataNormalizer', () => {
     expect(online.normalize(order)).to.include({ total: 0, subTotal: 0 });
   });
 
+  it('preserves zero subtotals on both warehouse receipts and detailed orders', () => {
+    const results = createDefaultNormalizer().normalizeMany([
+      { transactionDate, total: 5, subTotal: 0 },
+      { orderedDate, shipToAddress: [], orderTotal: 7, merchandiseTotal: 0 }
+    ]);
+    expect(results.map(r => [r.total, r.subTotal])).to.deep.equal([[5, 0], [7, 0]]);
+  });
+
   it('splits simple order totals evenly and tolerates missing lines', () => {
     const online = new OnlineOrderNormalizer();
     const result = online.normalize({
@@ -100,6 +108,28 @@ describe('DataNormalizer', () => {
     expect(() => warehouse.normalize({ transactionDate, total: '6' })).to.throw(DataValidationError);
   });
 
+  it('uses the local date of a receipt timestamp unless an explicit date is supplied', () => {
+    const transactionDateTime = `${transactionDate}T23:59:00-08:00`;
+    const normalizer = createDefaultNormalizer();
+    expect(normalizer.canHandle({ transactionDateTime })).to.be.true;
+    expect(normalizer.normalize({ transactionDateTime })).to.include({
+      transactionDate, transactionDateTime, isOnline: false
+    });
+    expect(normalizer.normalize({ transactionDateTime, transactionDate: '2026-02-04' }))
+      .to.include({ transactionDate: '2026-02-04', transactionDateTime });
+  });
+
+  it('rejects non-array items and tenders but defaults missing collections in a batch', () => {
+    const normalizer = createDefaultNormalizer();
+    const invalid = [{ transactionDate, itemArray: {} }, { transactionDate, tenderArray: '' }];
+    for (const receipt of invalid) {
+      expect(() => normalizer.normalize(receipt)).to.throw(DataValidationError);
+    }
+    const results = normalizer.normalizeMany([...invalid, { transactionDate }]);
+    expect(results).to.have.length(1);
+    expect(results[0]).to.deep.include({ itemArray: [], tenderArray: [] });
+  });
+
   it('keeps valid mixed records in input order and treats transaction dates as warehouse evidence', () => {
     const normalizer = createDefaultNormalizer();
     expect(() => normalizer.normalizeMany({})).to.throw(DataValidationError, /array/);
@@ -115,6 +145,7 @@ describe('DataNormalizer', () => {
     class Preferred extends DataNormalizer {
       canHandle(record) { return !!record.transactionDate; }
       extractSpecificData(record) { return { ...record, warehouseName: 'Preferred' }; }
+      validateNormalized(record) { return super.validateNormalized(record) && record.total >= 0; }
     }
     const chain = new CompositeNormalizer();
     expect(chain.normalize({ transactionDate })).to.be.null;
@@ -124,5 +155,6 @@ describe('DataNormalizer', () => {
       normalizerCount: 2, normalizers: ['Preferred', 'WarehouseReceiptNormalizer']
     });
     expect(chain.normalize({ transactionDate }).warehouseName).to.equal('Preferred');
+    expect(() => chain.normalize({ transactionDate, total: -1 })).to.throw(DataValidationError);
   });
 });

@@ -9,11 +9,25 @@ import './refundAttribution.js';
 import { annualRewards, isDiscountLine, safeNumber } from './utils/dataTransforms.js';
 import { getStateManager } from './core/StateManager.js';
 import { getChartService } from './services/ChartService.js';
-import { getFilterService } from './services/FilterService.js';
+import { mergeDeduped } from './core/receiptMerge.js';
 import { createDefaultNormalizer } from './core/DataNormalizer.js';
 import { OverviewComponent } from './components/Overview.js';
 
 const log = logger.createChild('App');
+
+function locationGroup(record) {
+  return record.warehouseState || (record.isOnline ? 'Online' : 'Other');
+}
+
+function addCheckbox(container, value, text) {
+  const label = document.createElement('label');
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.value = value;
+  input.checked = true;
+  label.append(input, ` ${text}`);
+  container.append(label);
+}
 
 /**
  * Main application class
@@ -24,7 +38,6 @@ const log = logger.createChild('App');
 class CostcoDashboardApp {
   constructor() {
     this.state = getStateManager();
-    this.filterService = getFilterService();
     this.chartService = getChartService();
     this.normalizer = createDefaultNormalizer();
     
@@ -87,39 +100,11 @@ class CostcoDashboardApp {
    * @private
    */
   setupEventListeners() {
-    // File upload
-    const fileInput = document.getElementById('jsonFile');
-    if (fileInput) {
-      fileInput.addEventListener('change', (e) => this.handleFileUpload(e));
-    }
-
-    // Filter button
-    const filterBtn = document.getElementById('applyFiltersBtn');
-    if (filterBtn) {
-      filterBtn.addEventListener('click', () => this.applyFilters());
-    }
-
-    // Theme toggle
-    const themeToggle = document.getElementById('themeToggle');
-    if (themeToggle) {
-      themeToggle.addEventListener('click', () => this.toggleTheme());
-    }
-
-    // Tab buttons - support both data-tab attribute and onclick patterns
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        // First check for data-tab attribute (new pattern)
-        let tab = e.target.dataset.tab;
-        
-        // Fallback to onclick pattern (legacy support)
-        if (!tab) {
-          tab = e.target.getAttribute('onclick')?.match(/'([^']+)'/)?.[1];
-        }
-        
-        if (tab) {
-          this.switchTab(tab);
-        }
-      });
+    document.getElementById('jsonFile')?.addEventListener('change', e => this.handleFileUpload(e));
+    document.getElementById('applyFiltersBtn')?.addEventListener('click', () => this.applyFilters());
+    document.getElementById('themeToggle')?.addEventListener('click', () => this.toggleTheme());
+    document.querySelectorAll('.tab-btn[data-tab]').forEach(btn => {
+      btn.addEventListener('click', () => this.switchTab(btn.dataset.tab));
     });
 
     // Filter select/deselect all buttons
@@ -181,39 +166,21 @@ class CostcoDashboardApp {
    * @returns {Promise<void>}
    */
   async switchTab(tabName) {
-    if (this.activeTab === tabName && this.components.has(tabName)) {
+    if (this.activeTab === tabName) {
       return; // Already on this tab and loaded
     }
 
     log.info(`Switching to tab: ${tabName}`);
 
     try {
-      // Hide current component
-      const currentComponent = this.components.get(this.activeTab);
-      if (currentComponent) {
-        currentComponent.hide();
-      }
-
-      // Update tab button states
-      this.updateTabButtons(tabName);
-
       // Load component if not already loaded (lazy loading)
       if (!this.components.has(tabName)) {
         await this.loadComponent(tabName);
       }
 
-      // Show new component
-      const newComponent = this.components.get(tabName);
-      if (newComponent) {
-        newComponent.show();
-        
-        // Trigger render with current data
-        const filteredData = this.state.get('filteredData');
-        if (filteredData && filteredData.length > 0) {
-          newComponent.render(filteredData);
-        }
-      }
-
+      this.components.get(this.activeTab)?.hide();
+      this.updateTabButtons(tabName);
+      this.components.get(tabName).show();
       this.activeTab = tabName;
       log.info(`Tab switched successfully: ${tabName}`);
 
@@ -256,31 +223,9 @@ class CostcoDashboardApp {
    * @param {string} activeTab - Active tab name
    */
   updateTabButtons(activeTab) {
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.classList.remove('active');
-      
-      // Check for data-tab attribute (new pattern)
-      let tabName = btn.dataset.tab;
-      
-      // Fallback to onclick pattern (legacy support)
-      if (!tabName) {
-        tabName = btn.getAttribute('onclick')?.match(/'([^']+)'/)?.[1];
-      }
-      
-      if (tabName === activeTab) {
-        btn.classList.add('active');
-      }
+    document.querySelectorAll('.tab-btn[data-tab]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.tab === activeTab);
     });
-
-    // Update tab content visibility
-    document.querySelectorAll('.tab-content').forEach(content => {
-      content.classList.remove('active');
-    });
-    
-    const activeContent = document.getElementById(activeTab);
-    if (activeContent) {
-      activeContent.classList.add('active');
-    }
   }
 
   /**
@@ -319,8 +264,12 @@ class CostcoDashboardApp {
     }
 
     try {
-      const existing = this.state.get('rawData') || [];
-      const merged = this._mergeDeduped(existing, incoming);
+      if (!incoming.length) {
+        this.showError(failedFiles.length ? `Failed to parse: ${failedFiles.join(', ')}` : 'No valid transactions found.');
+        return;
+      }
+      const existing = this.state.get('rawData');
+      const merged = mergeDeduped(existing, incoming);
       const addedCount = merged.length - existing.length;
       const skippedCount = incoming.length - addedCount;
 
@@ -350,46 +299,6 @@ class CostcoDashboardApp {
   }
 
   /**
-   * Derive a stable deduplication key for a normalized transaction record.
-   * Priority: transactionBarcode (warehouse) → orderNumber (online) → composite fallback.
-   * @private
-   * @param {Object} record - Normalized record
-   * @returns {string} Dedup key
-   */
-  _dedupeKey(record) {
-    if (record.transactionBarcode) return `bc:${record.transactionBarcode}`;
-    if (record.orderNumber) return `on:${record.orderNumber}`;
-    // Composite fallback for records missing primary identifiers
-    return [
-      'comp',
-      record.transactionDateTime || record.transactionDate || '',
-      record.warehouseNumber ?? '',
-      record.registerNumber ?? '',
-      record.transactionNumber ?? '',
-      record.total ?? ''
-    ].join('|');
-  }
-
-  /**
-   * Merge incoming records into an existing array, skipping duplicates.
-   * First-seen record wins when keys collide.
-   * @private
-   * @param {Array<Object>} existing - Currently stored records
-   * @param {Array<Object>} incoming - New records to merge in
-   * @returns {Array<Object>} Merged, deduplicated array
-   */
-  _mergeDeduped(existing, incoming) {
-    const seen = new Set(existing.map(r => this._dedupeKey(r)));
-    const toAdd = incoming.filter(r => {
-      const key = this._dedupeKey(r);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-    return [...existing, ...toAdd];
-  }
-
-  /**
    * Process data and calculate statistics
    * @private
    * @param {Array<Object>} data - Transaction data
@@ -402,51 +311,48 @@ class CostcoDashboardApp {
       gasSpent: 0,
       gasGallons: 0,
       itemCount: 0,
-      visitCount: data.length,
-      rewardsEligible: 0,
+      visitCount: 0,
       totalRefunded: 0,
       refundCount: 0,
       onlineSpent: 0,
       onlineOrderCount: 0
     };
 
+    const visits = new Set();
+    const refunds = new Set();
     data.forEach(record => {
-      stats.totalSpent += record.total || 0;
+      const visit = record.originalReceipt || record;
+      visits.add(visit);
+      stats.totalSpent += record.total;
 
       const isGas = record.receiptType === 'Gas Station' || 
                     record.documentType === 'FuelReceipts';
 
       if (isGas) {
-        stats.gasSpent += record.total || 0;
-        if (record.itemArray) {
-          record.itemArray.forEach(item => {
-            stats.gasGallons += item.fuelUnitQuantity || 0;
-          });
-        }
-      } else {
-        stats.rewardsEligible += record.subTotal || 0;
+        stats.gasSpent += record.total;
       }
 
       if (record.isOnline) {
-        stats.onlineSpent += record.total || 0;
-        stats.onlineOrderCount++;
+        stats.onlineSpent += record.total;
+        if (!record.originalReceipt) stats.onlineOrderCount++;
       }
 
-      if (record.total < 0 || record.transactionType === 'Refund') {
-        stats.totalRefunded += Math.abs(record.total || 0);
-        stats.refundCount++;
+      if (record.total < 0 || (record.transactionType === 'Refund' && !record.originalReceipt)) {
+        stats.totalRefunded += Math.abs(record.total);
+        refunds.add(visit);
       }
 
-      if (record.itemArray) {
-        record.itemArray.forEach(item => {
-          if (!isDiscountLine(item.itemDescription01)) {
-            stats.itemCount += safeNumber(item.unit ?? item.quantity, 1);
-          }
-        });
-      }
+      record.itemArray.forEach(item => {
+        if (isGas) stats.gasGallons += safeNumber(item.fuelUnitQuantity);
+        if (!isDiscountLine(item.itemDescription01)) {
+          stats.itemCount += safeNumber(item.unit ?? item.quantity, 1);
+        }
+      });
     });
 
     // Calculate derived metrics
+    stats.visitCount = visits.size;
+    stats.refundCount = refunds.size;
     stats.avgTransaction = stats.visitCount > 0 ? stats.totalSpent / stats.visitCount : 0;
     stats.estimatedRewards = annualRewards(data).reduce((sum, row) => sum + row.reward, 0);
 
@@ -465,19 +371,15 @@ class CostcoDashboardApp {
     const locations = new Map(); // state -> Set of locations
 
     data.forEach(record => {
-      if (record.transactionDate) {
-        const year = record.transactionDate.substring(0, 4);
-        years.add(year);
-      }
+      years.add(record.transactionDate.slice(0, 4));
       
       // Extract location info
-      const warehouseName = record.warehouseName || record.location || 'Unknown';
-      const state = record.warehouseState || (record.isOnline ? 'Online' : 'Other');
+      const state = locationGroup(record);
       
       if (!locations.has(state)) {
         locations.set(state, new Set());
       }
-      locations.get(state).add(warehouseName);
+      locations.get(state).add(record.warehouseName);
     });
 
     // Render year checkboxes
@@ -485,9 +387,7 @@ class CostcoDashboardApp {
     if (yearContainer) {
       yearContainer.innerHTML = '';
       Array.from(years).sort().reverse().forEach(year => {
-        const label = document.createElement('label');
-        label.innerHTML = `<input type="checkbox" value="${year}" checked> ${year}`;
-        yearContainer.appendChild(label);
+        addCheckbox(yearContainer, year, year);
       });
     }
 
@@ -517,10 +417,7 @@ class CostcoDashboardApp {
         content.style.paddingLeft = '10px';
         
         locs.forEach(loc => {
-          const label = document.createElement('label');
-          const key = `${state}|${loc}`;
-          label.innerHTML = `<input type="checkbox" value="${key}" checked> ${loc}`;
-          content.appendChild(label);
+          addCheckbox(content, `${state}|${loc}`, loc);
         });
         
         stateDiv.appendChild(content);
@@ -558,30 +455,13 @@ class CostcoDashboardApp {
     // Filter data
     const filtered = rawData.filter(record => {
       // Year filter
-      const year = record.transactionDate ? record.transactionDate.substring(0, 4) : 'Unknown';
-      if (selectedYears.size > 0 && !selectedYears.has(year)) {
-        return false;
-      }
-      
-      // Location filter
-      const warehouseName = record.warehouseName || record.location || 'Unknown';
-      const state = record.warehouseState || (record.isOnline ? 'Online' : 'Other');
-      const locKey = `${state}|${warehouseName}`;
-      if (selectedLocs.size > 0 && !selectedLocs.has(locKey)) {
-        return false;
-      }
-      
-      return true;
+      const year = record.transactionDate.slice(0, 4);
+      const locKey = `${locationGroup(record)}|${record.warehouseName}`;
+      return selectedYears.has(year) && selectedLocs.has(locKey);
     });
 
     this.state.set('filteredData', filtered);
     this.processData(filtered);
-
-    // Trigger re-render of active component
-    const activeComponent = this.components.get(this.activeTab);
-    if (activeComponent) {
-      activeComponent.render(filtered);
-    }
 
     log.info(`Filters applied: ${filtered.length} records`);
   }
@@ -690,22 +570,9 @@ class CostcoDashboardApp {
   }
 }
 
-// Initialize application when DOM is ready
-let app = null;
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', async () => {
-    app = new CostcoDashboardApp();
-    await app.init();
-    
-    // Make available globally for debugging
-    window.costcoApp = app;
-  });
-} else {
-  app = new CostcoDashboardApp();
-  app.init().then(() => {
-    window.costcoApp = app;
-  });
-}
+// Module scripts run after the document has been parsed.
+const app = new CostcoDashboardApp();
+await app.init();
+window.costcoApp = app;
 
 export { CostcoDashboardApp };

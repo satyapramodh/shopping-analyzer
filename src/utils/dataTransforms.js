@@ -45,7 +45,7 @@ function safeNumber(value, fallback = 0) {
 }
 
 /**
- * Normalize quantity while keeping integers positive.
+ * Preserve signed quantities, defaulting missing, invalid or zero units to one.
  * @param {number} value - Quantity value.
  * @returns {number} Safe quantity (can be negative for returns).
  */
@@ -132,21 +132,17 @@ function ensureItemEntry(map, id, name = '') {
  * @param {Object} entry - Item summary reference.
  * @param {number} amount - Line amount.
  * @param {number} quantity - Units purchased.
- * @param {Object} meta - Additional metadata.
+ * @param {Object} event - Purchase details.
  */
-function applyPurchase(entry, amount, quantity, meta) {
+function applyPurchase(entry, amount, quantity, event) {
   entry.totalSpent += amount;
   entry.unitCount += Math.max(quantity, 0);
   entry.netSpend = entry.totalSpent - entry.totalRefunded - entry.discountTotal;
-  if (meta.event) {
-    entry.purchaseEvents.push(meta.event);
-  }
-  entry.firstPurchase = entry.firstPurchase && meta.date
-    ? (entry.firstPurchase < meta.date ? entry.firstPurchase : meta.date)
-    : meta.date || entry.firstPurchase;
-  entry.lastPurchase = entry.lastPurchase && meta.date
-    ? (entry.lastPurchase > meta.date ? entry.lastPurchase : meta.date)
-    : meta.date || entry.lastPurchase;
+  entry.purchaseEvents.push(event);
+  const { date } = event;
+  if (!date) return;
+  if (!entry.firstPurchase || date < entry.firstPurchase) entry.firstPurchase = date;
+  if (!entry.lastPurchase || date > entry.lastPurchase) entry.lastPurchase = date;
 }
 
 /**
@@ -157,7 +153,7 @@ function applyPurchase(entry, amount, quantity, meta) {
  */
 function applyRefund(entry, amount, quantity) {
   entry.totalRefunded += amount;
-  entry.refundCount += Math.abs(quantity) || 1;
+  entry.refundCount += Math.abs(quantity);
   entry.netSpend = entry.totalSpent - entry.totalRefunded - entry.discountTotal;
 }
 
@@ -216,19 +212,14 @@ export function buildItemSummaries(transactions = []) {
       if (discount) applyDiscount(entry, discount);
 
       if (amount >= 0) {
-        const unitPrice = safeNumber(line.unitPrice, quantity ? amount / quantity : amount);
-        const discountedTotal = amount - discount;
         applyPurchase(entry, amount, quantity, {
           date,
-          event: {
-            date,
-            warehouse,
-            quantity,
-            price: unitPrice,
-            total: amount,
-            discount,
-            discountedTotal
-          }
+          warehouse,
+          quantity,
+          price: safeNumber(line.unitPrice, amount / quantity),
+          total: amount,
+          discount,
+          discountedTotal: amount - discount
         });
       } else {
         applyRefund(entry, Math.abs(amount), quantity);

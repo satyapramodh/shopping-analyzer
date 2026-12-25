@@ -25,6 +25,10 @@ for (const file of [...list('src', '.js'), ...fs.readdirSync('.').filter(f => /^
 }
 for (const file of ['dashboard_comprehensive.html', ...list('imported', '.html')]) {
   const html = read(file);
+  const blocks = html.match(/<script\b(?![^>]*\bsrc=)[^>]*>/gi);
+  if (blocks?.length !== 1 || blocks[0] !== '<script>') {
+    throw new Error(`Expected one inline script block in ${file}. Update coverage instrumentation.`);
+  }
   files.set(file, html.replace(/<script>([\s\S]*?)<\/script>/i, (_, js, offset) => {
     const padding = '\n'.repeat(html.slice(0, offset).split('\n').length - 1);
     return `<script>${instrument(file, padding + js).replace(/<\/script/gi, '<\\/script')}</script>`;
@@ -37,8 +41,8 @@ const libraries = {
   'https://unpkg.com/mocha@10.2.0/mocha.js': 'mocha/mocha.js',
   'https://unpkg.com/mocha@10.2.0/mocha.css': 'mocha/mocha.css',
   'https://unpkg.com/chai@4.3.10/chai.js': 'chai/chai.js',
-  'https://cdn.jsdelivr.net/npm/chart.js': 'chart.js/dist/chart.umd.min.js',
-  'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js': 'chart.js/dist/chart.umd.min.js',
+  'https://cdn.jsdelivr.net/npm/chart.js': 'chart.js/dist/chart.umd.js',
+  'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js': 'chart.js/dist/chart.umd.js',
   'https://cdn.jsdelivr.net/npm/chartjs-chart-sankey@0.12.0/dist/chartjs-chart-sankey.min.js':
     'chartjs-chart-sankey/dist/chartjs-chart-sankey.min.js'
 };

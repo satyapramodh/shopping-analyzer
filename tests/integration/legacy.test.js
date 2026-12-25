@@ -49,7 +49,7 @@ function dashboard(page, title, check, { standalone = false } = {}) {
                 return finished;
             }
             function tab(id) {
-                click(`button[onclick="switchTab('${id}')"]`);
+                click(`button[data-tab="${id}"]`);
                 expect(find('.tab-content.active').id).to.equal(id);
             }
             await check({ find, text, click, change, upload, tab });
@@ -129,6 +129,8 @@ describe('Legacy annual rewards and return attribution', () => {
                 if (comprehensive) {
                     tab('refunds');
                     expect(text('#returnsTable tbody td:nth-child(4)')).to.equal('14 days');
+                    await upload([crossYear[1]]);
+                    expect(text('#returnsTable tbody td:nth-child(3)')).to.equal('-');
                 }
             }, { standalone: true });
     }
@@ -144,6 +146,16 @@ describe('Legacy annual rewards and return attribution', () => {
         expect(text('#refundTotal')).to.equal('$0.00');
         change('#yearSelect', 'all');
         expect(text('#totalSpent')).to.equal('$20.00');
+    });
+
+    dashboard('imported/dashboard2_peryear', 'clears old years and disables filtering on an empty replacement', async ({ upload, text, find }) => {
+        await upload(crossYear);
+        expect(find('#yearSelect').disabled).to.equal(false);
+        await upload([]);
+        expect(find('#yearSelect').disabled).to.equal(true);
+        expect(text('#yearSelect')).to.equal('All years');
+        expect(text('#dateRangeTitle')).to.equal('No receipts');
+        expect(text('#receiptCount')).to.equal('0');
     });
 
     dashboard('dashboard_comprehensive', 'matches across files before filtering without changing return history', async ({ upload, text, click, tab, find }) => {
@@ -195,6 +207,10 @@ describe('Legacy annual rewards and return attribution', () => {
             receipt('2023-06-11', 8, sale, 'South'), receipt('2024-06-11', 8, sale, 'North'), refund
         ]);
         expect(text('#ov-totalSpent')).to.equal('-$8.01');
+        expect(text('#ov-visits')).to.equal('3');
+        expect(text('#ov-avgVisit')).to.equal('Avg -$2.67 / trip');
+        expect(text('#ov-refundCount')).to.equal('1 Returns');
+        expect(text('#ov-refunds')).to.equal('$24.01');
         tab('payments');
         expect(text('#pay-total')).to.equal('-$24.01');
         tab('overview');
@@ -202,11 +218,68 @@ describe('Legacy annual rewards and return attribution', () => {
         click('#locationFilter input[value="Other|East"]');
         click('#applyFiltersBtn');
         expect(text('#ov-totalSpent')).to.equal('-$8.00');
+        expect(text('#ov-visits')).to.equal('1');
         tab('refunds');
         expect(text('#ref-totalReturned')).to.equal('$8.00');
         expect(text('#returnsTable tbody td:nth-child(3)')).to.equal('-');
         tab('payments');
         expect(text('#pay-total')).to.equal('-$8.00');
+    });
+
+    const twoStoreReturn = [
+        receipt('2024-01-15', 15, [item('13', 'Rice', 15)], 'North'),
+        receipt('2024-02-12', 25, [item('14', 'Soup', 25)], 'South'),
+        {
+            ...receipt('2025-02-05', -40, [item('13', 'Rice', -15, -1), item('14', 'Soup', -25, -1)], 'West'),
+            transactionDateTime: '2025-02-05T17:30:00'
+        },
+        receipt('2025-02-05', 12, [item('17', 'Tea', 12)], 'North')
+    ];
+
+    for (const page of ['dashboard_comprehensive', 'imported/dashboard2_peryear']) {
+        dashboard(page, `${page} nets the signed parts of an exchange as one refund`, async ({ upload, text }) => {
+            await upload([
+                receipt('2024-10-01', 20, [item('1', 'Plate', 20)]),
+                receipt('2025-03-07', -15, [item('1', 'Plate', -20, -1), item('2', 'Bowl', 5)], 'West')
+            ]);
+            const comprehensive = page === 'dashboard_comprehensive';
+            expect(text(comprehensive ? '#ov-refunds' : '#refundTotal')).to.equal('$15.00');
+            expect(text(comprehensive ? '#ov-visits' : '#receiptCount')).to.equal('2');
+            expect(text(comprehensive ? '#ov-totalSpent' : '#totalSpent')).to.equal('$5.00');
+        });
+    }
+
+    dashboard('imported/dashboard2_peryear', 'counts one return trip split between stores and keeps same-day purchases separate', async ({ upload, text, change }) => {
+        await upload(twoStoreReturn);
+        expect(text('#receiptCount')).to.equal('4');
+        expect(text('#avgPerReceipt')).to.equal('$3.00');
+        expect(text('#uniqueWarehouses')).to.equal('3');
+        expect(text('#totalAllLocations')).to.equal('3');
+        change('#yearSelect', '2024');
+        expect(text('#receiptCount')).to.equal('3');
+        expect(text('#refundCount')).to.equal('1');
+        expect(text('#refundTotal')).to.equal('$40.00');
+        expect(text('#uniqueWarehouses')).to.equal('3');
+        change('#yearSelect', '2025');
+        expect(text('#receiptCount')).to.equal('1');
+        expect(text('#refundCount')).to.equal('0');
+        expect(text('#uniqueWarehouses')).to.equal('1');
+    });
+
+    dashboard('dashboard_comprehensive', 'counts the actual return day, hour and warehouse once after attribution', async ({ upload, text, tab, find, click }) => {
+        await upload(twoStoreReturn);
+        expect(text('#ov-visits')).to.equal('4');
+        expect(text('#ov-avgVisit')).to.equal('Avg $3.00 / trip');
+        click('#yearFilter input[value="2025"]');
+        click('#applyFiltersBtn');
+        expect(text('#ov-visits')).to.equal('3');
+        expect(text('#ov-refunds')).to.equal('$40.00');
+        tab('analysis');
+        expect(find('#dowChart').getAttribute('aria-label')).to.include('Wednesday: 1');
+        expect(find('#hourChart').getAttribute('aria-label')).to.include('17:00: 1');
+        const rows = [...find('#taxTable tbody').rows];
+        expect(rows.map(row => [row.cells[0].textContent, row.cells[3].textContent]))
+            .to.have.deep.members([['North', '1'], ['South', '1'], ['West', '1']]);
     });
 
     dashboard('imported/dashboard2_peryear', 'honors the original receipt reference over a newer purchase at the same price', async ({ upload, text, change }) => {
@@ -419,7 +492,9 @@ describe('Legacy comprehensive dashboard', () => {
     });
 
     dashboard(page, 'supports sparse online records and skips undated orders in filters', async ({ upload, text, tab, click }) => {
-        await upload({ metadata: true }, [
+        await upload({ metadata: true }, { warehouses: [
+            { name: [{ value: 'LAKE' }], address: { territory: 'OR', city: 'Test' } }
+        ] }, [
             { orderNumber: 'a', orderedDate: '2025-06-10', orderTotal: 30, shipToAddress: [] },
             { orderNumber: 'b', orderedDate: '2025-06-11', shipToAddress: [] },
             { orderNumber: 'c', orderPlacedDate: '2025-06-12' },
@@ -428,6 +503,7 @@ describe('Legacy comprehensive dashboard', () => {
                 itemArray: [item('99', '/777', -5)], total: -5 }
         ]);
         expect(text('#ov-onlineCount')).to.equal('3 Orders');
+        expect(text('#locationFilter')).to.include('OR (1)');
         expect(text('#ov-onlineSpent')).to.equal('$30.00');
         expect(text('#ov-rewards')).to.equal('$0.60');
         tab('discounts');
@@ -550,6 +626,24 @@ describe('Legacy comprehensive dashboard', () => {
         expect(text('#gas-avgPrice')).to.equal('$0.00');
     });
 
+    dashboard(page, 'keeps category actions attached to the correct department after sorting', async ({ upload, tab, click, text, change }) => {
+        await upload([receipt('2025-07-11', 30, [item('11', 'Oats', 10, 1, 15), item('22', 'Cup', 20, 1, 30)])]);
+        tab('categories');
+        click('#categoryListTable th');
+        click('#categoryListTable th');
+        expect(text('#categoryListTable tbody td')).to.equal('15');
+        click('#categoryListTable tbody input');
+        change('#categoryListTable tbody input', 'Pantry');
+        expect(text('#cat-title')).to.equal('Category Name');
+        click('#categoryListTable tbody td');
+        expect(text('#cat-title')).to.equal('Pantry');
+        expect(text('#cat-total')).to.equal('$10.00');
+        expect(text('#cat-topProductsTable tbody')).to.include('Oats');
+        click('#categoryListTable tbody tr:last-child td:last-child');
+        expect(text('#cat-total')).to.equal('$20.00');
+        expect(text('#cat-topProductsTable tbody')).to.include('Cup');
+    });
+
     dashboard(page, 'separates adjustments from returns and counts each reversed coupon only once', async ({ upload, text, tab, click }) => {
         await upload([
             ...purchases, receipt('2025-04-01', 2, [item('22', 'Cup', 2, 1, 20)]),
@@ -581,7 +675,7 @@ describe('Legacy comprehensive dashboard', () => {
         expect(find('#topDiscountsTable tbody').rows).to.have.length(11);
     });
 
-    dashboard(page, 'forecasts distinct visits, merging matching names across item numbers', async ({ upload, text, tab }) => {
+    dashboard(page, 'forecasts distinct visits, merging matching names across item numbers', async ({ upload, text, tab, click, find }) => {
         const bread = item('12345678901', 'Bread', 4);
         const jam = item('21', 'Jam', 3);
         const oil = item('22', 'Oil', 9);
@@ -598,6 +692,14 @@ describe('Legacy comprehensive dashboard', () => {
         expect(text('#fc-monthlyTable tbody')).to.include('Jam');
         expect(text('#fc-quarterlyTable tbody')).to.include('Oil');
         expect(text('#fc-yearlyCount')).to.equal('4');
+        click('#fc-weeklyTable tbody td div');
+        expect(find('.tab-content.active').id).to.equal('products');
+        expect(text('#pd-name')).to.equal('Bread');
+        expect(text('#pd-id')).to.equal('#12345678901');
+        expect(find('#productDetailPanel').checkVisibility()).to.equal(true);
+        click('#yearDeselectAll');
+        click('#applyFiltersBtn');
+        expect(find('#productDetailPanel').checkVisibility()).to.equal(false);
     });
 
     dashboard(page, 'distinguishes imminent purchases from later forecasts', async ({ upload, find, text, tab }) => {

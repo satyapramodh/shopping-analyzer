@@ -517,19 +517,19 @@
     const maxDate = new Date(Math.max(...dates));
     const minYear = minDate.getUTCFullYear();
     const maxYear = maxDate.getUTCFullYear();
-    const dateRangeStr = (minYear === maxYear)
+    const dateRangeStr = !dates.length ? "No receipts" : (minYear === maxYear)
       ? `${minYear}`
       : `${minYear} - ${maxYear}`;
 
     // Data Containers
     const merch = {
-      receipts: [],
+      visits: new Set(),
       itemStats: new Map(),
       monthly: new Map(),
       subtotalByYear: new Map(),
       totalSpent: 0,
       totalUnits: 0,
-      refundCount: 0,
+      refunds: new Set(),
       refundTotal: 0,
       locations: new Set()
     };
@@ -540,7 +540,7 @@
       totalSpent: 0,
       totalGallons: 0,
       priceSum: 0,
-      count: 0,
+      visits: new Set(),
       locations: new Set()
     };
  
@@ -550,7 +550,8 @@
       const date = new Date(r.transactionDate);
       const monthKey = getSortableMonthKey(date);
       const year = date.getUTCFullYear();
-      const locName = (r.warehouseName || "Unknown").trim();
+      const visit = r.originalReceipt || r;
+      const locName = (visit.warehouseName || "Unknown").trim();
       const total = Number(r.total) || 0;
  
       allLocations.add(locName);
@@ -565,7 +566,7 @@
         gas.receipts.push(r);
         gas.locations.add(locName);
         gas.totalSpent += total;
-        gas.count++;
+        gas.visits.add(visit);
  
         // Initialize monthly map if needed
         if (!gas.monthly.has(monthKey)) gas.monthly.set(monthKey, { spent: 0 });
@@ -585,16 +586,16 @@
  
       } else {
         // MERCH LOGIC
-        merch.receipts.push(r);
+        merch.visits.add(visit);
         merch.locations.add(locName);
  
         // Net Spend Logic
         merch.totalSpent += total;
  
         // Refund Tracking
-        if (total < 0 || r.transactionType === "Refund") {
-            merch.refundCount++;
-            merch.refundTotal += Math.abs(total);
+        if (visit.total < 0 || visit.transactionType === "Refund") {
+            merch.refunds.add(visit);
+            merch.refundTotal -= total;
         }
  
         // Subtotal Logic (Pre-tax, for rewards)
@@ -622,8 +623,7 @@
                 name, itemNumber: key,
                 totalSpent: 0, 
                 totalUnits: 0, 
-                purchases: 0,
-                priceHistory: [] // Array of {date, price}
+                firstPrice: unitPrice, minPrice: unitPrice, maxPrice: unitPrice
               });
             }
             const stat = merch.itemStats.get(key);
@@ -632,28 +632,13 @@
  
             merch.totalUnits += unit;
  
-            // Only track positive purchases as "Visits" and "Price History"
-            // We exclude returns from price history to avoid skewed min/max stats
-            if (unit > 0 && amount > 0) {
-                stat.purchases += 1; 
-                stat.priceHistory.push({ date: date, price: unitPrice });
-            }
+            // Receipts are already chronological and non-purchases were filtered above.
+            stat.lastPrice = unitPrice;
+            stat.maxPrice = Math.max(stat.maxPrice, unitPrice);
+            stat.minPrice = Math.min(stat.minPrice, unitPrice);
           });
         }
       }
-    });
- 
-    // Post-process itemStats to sort price history
-    merch.itemStats.forEach(stat => {
-        stat.priceHistory.sort((a, b) => a.date - b.date);
-        if (stat.priceHistory.length > 0) {
-            stat.firstPrice = stat.priceHistory[0].price;
-            stat.lastPrice = stat.priceHistory[stat.priceHistory.length - 1].price;
-            stat.maxPrice = Math.max(...stat.priceHistory.map(p => p.price));
-            stat.minPrice = Math.min(...stat.priceHistory.map(p => p.price));
-        } else {
-            stat.firstPrice = 0; stat.lastPrice = 0; stat.maxPrice = 0; stat.minPrice = 0;
-        }
     });
  
     return { merch, gas, allLocations, dateRangeStr };
@@ -670,12 +655,12 @@
     document.getElementById("totalSpent").textContent = formatMoney(merch.totalSpent);
     document.getElementById("totalPurchases").textContent = formatNum(merch.totalUnits);
     document.getElementById("uniqueItems").textContent = formatNum(merch.itemStats.size);
-    document.getElementById("receiptCount").textContent = formatNum(merch.receipts.length);
+    document.getElementById("receiptCount").textContent = formatNum(merch.visits.size);
     document.getElementById("uniqueWarehouses").textContent = merch.locations.size;
-    document.getElementById("refundCount").textContent = formatNum(merch.refundCount);
+    document.getElementById("refundCount").textContent = formatNum(merch.refunds.size);
     document.getElementById("refundTotal").textContent = formatMoney(merch.refundTotal);
  
-    const avgPerReceipt = merch.receipts.length ? merch.totalSpent / merch.receipts.length : 0;
+    const avgPerReceipt = merch.visits.size ? merch.totalSpent / merch.visits.size : 0;
     document.getElementById("avgPerReceipt").textContent = formatMoney(avgPerReceipt);
  
     // --- EXECUTIVE REWARDS (2%) ---
@@ -706,7 +691,7 @@
     document.getElementById("gasTotalGallons").textContent = formatNum(gas.totalGallons) + " gal";
     const weightedAvgPrice = gas.totalGallons > 0 ? (gas.priceSum / gas.totalGallons) : 0;
     document.getElementById("gasAvgPrice").textContent = formatMoney(weightedAvgPrice);
-    document.getElementById("gasVisits").textContent = gas.count;
+    document.getElementById("gasVisits").textContent = gas.visits.size;
     document.getElementById("gasLocationsCount").textContent = gas.locations.size;
     document.getElementById("totalAllLocations").textContent = allLocations.size;
  
@@ -971,7 +956,7 @@ document.getElementById("fileInput").addEventListener("change", (e) => {
           opt.textContent = y;
           yearSelectEl.appendChild(opt);
         });
-        yearSelectEl.disabled = false;
+        yearSelectEl.disabled = years.length === 0;
         yearSelectEl.value = "all";
       } catch (err) {
         console.error(err);
@@ -985,8 +970,6 @@ document.getElementById("fileInput").addEventListener("change", (e) => {
   const yearSelectEl = document.getElementById("yearSelect");
 
   yearSelectEl.addEventListener("change", () => {
-    if (!originalReceipts.length) return;
-
     const selected = yearSelectEl.value;
 
     let filtered;
