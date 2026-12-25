@@ -170,6 +170,20 @@ export function buildItemSummaries(transactions = []) {
     const warehouse = record.warehouseName || 'Unknown';
     const itemLines = Array.isArray(record.itemArray) ? record.itemArray : [];
 
+    // First pass: collect per-transaction discounts keyed by target item ID
+    const txDiscounts = new Map();
+    itemLines.forEach((line) => {
+      const description = line.itemDescription01 || '';
+      if (isDiscountLine(description)) {
+        const targetId = extractDiscountTarget(description);
+        if (targetId) {
+          const discountAmount = Math.abs(safeNumber(line.amount));
+          txDiscounts.set(targetId, (txDiscounts.get(targetId) || 0) + discountAmount);
+        }
+      }
+    });
+
+    // Second pass: process regular items and apply discounts
     itemLines.forEach((line) => {
       const description = line.itemDescription01 || '';
       const amount = safeNumber(line.amount);
@@ -191,6 +205,8 @@ export function buildItemSummaries(transactions = []) {
 
       if (amount >= 0) {
         const unitPrice = safeNumber(line.unitPrice, quantity ? amount / quantity : amount);
+        const discount = txDiscounts.get(id) || 0;
+        const discountedTotal = amount - discount;
         applyPurchase(entry, amount, quantity, {
           date,
           event: {
@@ -198,7 +214,9 @@ export function buildItemSummaries(transactions = []) {
             warehouse,
             quantity,
             price: unitPrice,
-            total: amount
+            total: amount,
+            discount,
+            discountedTotal
           }
         });
       } else {

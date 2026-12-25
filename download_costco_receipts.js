@@ -130,7 +130,7 @@ async function listGasReceipts(startDate, endDate) {
 }
 
 async function downloadGasReceipts() {
-    var startDateStr = '01/01/2020';
+    var startDateStr = '01/11/2026';
     var endDate = new Date();
     var endDateStr = endDate.toLocaleDateString('en-US', {
         year: "numeric",

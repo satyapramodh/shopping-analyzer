@@ -495,7 +495,28 @@ export class OverviewComponent extends BaseComponent {
 
     data.forEach(record => {
       if (record.itemArray) {
+        const txDiscounts = new Map();
+
         record.itemArray.forEach(item => {
+          const description = item.itemDescription01 || '';
+          if (!description.trim().startsWith('/')) {
+            return;
+          }
+          const targetIdMatch = description.replace('/', '').trim().match(/(\d+)/);
+          if (!targetIdMatch) {
+            return;
+          }
+          const targetId = targetIdMatch[1];
+          const discountAmount = Math.abs(item.amount || 0);
+          txDiscounts.set(targetId, (txDiscounts.get(targetId) || 0) + discountAmount);
+        });
+
+        record.itemArray.forEach(item => {
+          const description = item.itemDescription01 || '';
+          if (description.trim().startsWith('/')) {
+            return;
+          }
+
           const id = String(item.itemNumber || item.itemId || 'unknown');
           const name = item.itemDescription01 || item.itemName || `Item #${id}`;
           const amount = item.amount || item.lineItemPrice || 0;
@@ -506,12 +527,18 @@ export class OverviewComponent extends BaseComponent {
               id,
               name,
               totalSpent: 0,
+              discountTotal: 0,
+              netSpent: 0,
               count: 0
             });
           }
 
           const stats = itemMap.get(id);
           stats.totalSpent += amount;
+          if (amount > 0) {
+            stats.discountTotal += txDiscounts.get(id) || 0;
+          }
+          stats.netSpent = stats.totalSpent - stats.discountTotal;
           stats.count += unit;
         });
       }
@@ -527,19 +554,27 @@ export class OverviewComponent extends BaseComponent {
    */
   renderTopSpendersTable(itemStats) {
     const items = Array.from(itemStats.values())
-      .filter(item => item.totalSpent > 0)
-      .sort((a, b) => b.totalSpent - a.totalSpent)
+      .filter(item => item.netSpent > 0)
+      .sort((a, b) => b.netSpent - a.netSpent)
       .slice(0, 20);
 
     const tbody = document.querySelector('#topSpendersTable tbody');
     if (!tbody) return;
 
-    tbody.innerHTML = items.map(item => `
+    tbody.innerHTML = items.map(item => {
+      const hasDiscount = (item.discountTotal || 0) > 0;
+      const finalCell = hasDiscount
+        ? `<span style="color:var(--success-color);font-weight:600;">▼ ${formatMoney(item.netSpent)}</span>`
+        : formatMoney(item.netSpent);
+      return `
       <tr>
         <td>${this.escapeHtml(item.name)}</td>
         <td class="money">${formatMoney(item.totalSpent)}</td>
+        <td class="money" style="color: var(--success-color);">${hasDiscount ? '-' + formatMoney(item.discountTotal) : '-'}</td>
+        <td class="money">${finalCell}</td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
   }
 
   /**

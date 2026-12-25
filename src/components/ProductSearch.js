@@ -12,6 +12,41 @@ import { buildItemSummaries, getMonthKey } from '../utils/dataTransforms.js';
 const log = logger.createChild('ProductSearchComponent');
 
 /**
+ * Department name mappings from Costco categories
+ * @constant {Object}
+ */
+const DEPARTMENT_NAMES = {
+  '0': 'Returns & Coupons',
+  '11': 'Snacks & Candy',
+  '12': 'Specialty Snacks',
+  '13': 'Grocery & Pantry',
+  '14': 'Household Supplies',
+  '16': 'Alcohol',
+  '17': 'Dairy & Eggs',
+  '18': 'Frozen Foods',
+  '19': 'Deli & Specialty',
+  '20': 'Personal Care',
+  '21': 'Home Decor',
+  '23': 'Hardware',
+  '24': 'Electronics',
+  '25': 'Automotive',
+  '27': 'Floral & Garden',
+  '31': "Women's Apparel",
+  '32': 'Kitchenware',
+  '33': 'Small Appliances',
+  '34': 'Bedding & Home',
+  '36': 'Books & Media',
+  '38': 'Office Supplies',
+  '39': "Men's Apparel",
+  '53': 'Fuel',
+  '62': 'Bakery',
+  '65': 'Produce',
+  '75': 'Gift Cards',
+  '93': 'Pharmacy & Health',
+  '95': 'Membership'
+};
+
+/**
  * ProductSearch component
  * 
  * @class ProductSearchComponent
@@ -199,17 +234,40 @@ export class ProductSearchComponent extends BaseComponent {
    * @private
    */
   renderRow(item) {
+    const department = this.getDepartmentLabel(item);
     const avgPrice = this.getAveragePrice(item);
     return `
-      <tr data-item-id="${item.id}">
+      <tr data-item-id="${item.id}" style="cursor:pointer">
         <td>${item.id}</td>
         <td>${item.name}</td>
+        <td>${department}</td>
         <td class="money">${formatMoney(avgPrice)}</td>
         <td class="money">${formatMoney(item.totalSpent)}</td>
         <td>${item.unitCount}</td>
-        <td><button type="button">View</button></td>
       </tr>
     `;
+  }
+
+  /**
+   * Build human-friendly department label for table display.
+   * @param {Object} item - Item summary object.
+   * @returns {string} Department label.
+   * @private
+   */
+  getDepartmentLabel(item) {
+    if (!item || !Array.isArray(item.departments) || !item.departments.length) {
+      return 'Unknown';
+    }
+    const labels = item.departments
+      .filter((dept) => dept !== 'Other')
+      .map((dept) => {
+        if (dept === 'Online') {
+          return 'Online';
+        }
+        const key = String(dept);
+        return DEPARTMENT_NAMES[key] || `Dept ${dept}`;
+      });
+    return labels.length ? labels.slice(0, 2).join(', ') : '-';
   }
 
   /**
@@ -259,6 +317,7 @@ export class ProductSearchComponent extends BaseComponent {
     this.renderYearlySpendChart(item);
     this.renderCumulativeChart(item);
     this.renderTransactionsList(item);
+    this.renderLocationsTable(item);
   }
 
   /**
@@ -381,17 +440,26 @@ export class ProductSearchComponent extends BaseComponent {
    * @private
    */
   renderCumulativeChart(item) {
-    let running = 0;
-    const labels = [];
-    const values = [];
-    item.purchaseEvents.forEach((event) => {
-      running += event.total || 0;
-      labels.push(event.date ? formatDate(event.date) : 'Unknown');
-      values.push(running);
-    });
+    const labels = item.purchaseEvents.map((event) => event.date ? formatDate(event.date) : 'Unknown');
+    const originalValues = item.purchaseEvents.map((event) => event.total || 0);
+    const discountedValues = item.purchaseEvents.map((event) => event.discountedTotal ?? event.total ?? 0);
+
+    const datasets = [{ label: 'Paid', data: discountedValues }];
+    // Show original line only when at least one event had a discount
+    const hasAnyDiscount = item.purchaseEvents.some((event) => (event.discount || 0) > 0);
+    if (hasAnyDiscount) {
+      datasets.unshift({
+        label: 'Before Discount',
+        data: originalValues,
+        borderDash: [5, 5],
+        borderColor: 'rgba(150,150,150,0.5)',
+        backgroundColor: 'rgba(150,150,150,0.1)'
+      });
+    }
+
     this.chartService.createChart('pd-cumulativeChart', 'line', {
       labels,
-      datasets: [{ label: 'Cumulative Spend', data: values }]
+      datasets
     }, { tension: 0.3 });
   }
 
@@ -405,15 +473,27 @@ export class ProductSearchComponent extends BaseComponent {
     if (!container) {
       return;
     }
-    const rows = item.purchaseEvents.slice().reverse().map((event) => `
+    const rows = item.purchaseEvents.slice().reverse().map((event) => {
+      const qty = event.quantity || 1;
+      const discount = event.discount || 0;
+      const discountedTotal = event.discountedTotal ?? event.total ?? 0;
+      const paidPerUnit = qty ? discountedTotal / qty : discountedTotal;
+      const hasDiscount = discount > 0;
+      const paidCell = hasDiscount
+        ? `<span style="color:var(--success-color);font-weight:600;">▼ ${formatMoney(paidPerUnit)}</span>`
+        : formatMoney(paidPerUnit);
+      return `
       <tr>
         <td>${event.date ? formatDate(event.date) : '-'}</td>
         <td>${event.warehouse || 'Unknown'}</td>
         <td class="money">${formatMoney(event.price || 0)}</td>
         <td>${event.quantity || 0}</td>
         <td class="money">${formatMoney(event.total || 0)}</td>
+        <td class="money">${hasDiscount ? '-' + formatMoney(discount) : '-'}</td>
+        <td class="money">${paidCell}</td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
     container.innerHTML = `
       <table style="width:100%">
         <thead>
@@ -422,11 +502,51 @@ export class ProductSearchComponent extends BaseComponent {
             <th>Warehouse</th>
             <th class="money">Unit Price</th>
             <th>Qty</th>
-            <th class="money">Total</th>
+            <th class="money">Line Total</th>
+            <th class="money">Discount</th>
+            <th class="money">You Paid (per unit)</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
       </table>
     `;
+  }
+
+  /**
+   * Render purchase locations table for the selected product.
+   * @param {Object} item - Item summary.
+   * @private
+   */
+  renderLocationsTable(item) {
+    const tbody = this.getContainer().querySelector('#pd-locationTable tbody');
+    if (!tbody) {
+      return;
+    }
+    const locationMap = new Map();
+    item.purchaseEvents.forEach((event) => {
+      const wh = event.warehouse || 'Unknown';
+      if (!locationMap.has(wh)) {
+        locationMap.set(wh, { count: 0, totalSpent: 0, lastDate: null });
+      }
+      const loc = locationMap.get(wh);
+      loc.count += 1;
+      loc.totalSpent += (event.discountedTotal ?? event.total ?? 0);
+      if (event.date && (!loc.lastDate || event.date > loc.lastDate)) {
+        loc.lastDate = event.date;
+      }
+    });
+    const sorted = Array.from(locationMap.entries()).sort((a, b) => b[1].totalSpent - a[1].totalSpent);
+    tbody.innerHTML = sorted.map(([name, loc]) => {
+      const avg = loc.count ? loc.totalSpent / loc.count : 0;
+      return `
+        <tr>
+          <td>${name}</td>
+          <td>${loc.count}</td>
+          <td class="money">${formatMoney(loc.totalSpent)}</td>
+          <td class="money">${formatMoney(avg)}</td>
+          <td>${loc.lastDate ? formatDate(loc.lastDate) : '-'}</td>
+        </tr>
+      `;
+    }).join('') || '<tr><td colspan="5">No location data</td></tr>';
   }
 }

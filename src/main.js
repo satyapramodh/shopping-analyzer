@@ -284,46 +284,107 @@ class CostcoDashboardApp {
   }
 
   /**
-   * Handle file upload
+   * Handle file upload — supports multi-file selection.
+   * All selected files are parsed, normalized, deduplicated against
+   * already-loaded data, and merged into state.  Re-uploading the same
+   * file is safe: duplicate records (matched by transactionBarcode,
+   * orderNumber, or a composite fallback key) are silently skipped.
+   * Files that fail to parse surface a per-file error; valid files still
+   * contribute their records.
    * @private
    * @param {Event} event - File input change event
    * @returns {Promise<void>}
    */
   async handleFileUpload(event) {
-    const file = event.target.files[0];
-    if (!file) return;
+    const files = Array.from(event.target.files);
+    if (!files.length) return;
 
-    log.info('Processing file upload', { fileName: file.name, fileSize: file.size });
+    log.info(`Processing ${files.length} file(s)`);
     this.showLoading(true);
 
+    const incoming = [];
+    const failedFiles = [];
+
+    for (const file of files) {
+      try {
+        const text = await file.text();
+        const rawData = JSON.parse(text);
+        const normalized = this.normalizer.normalizeMany(rawData);
+        log.info(`Parsed ${normalized.length} records from ${file.name}`);
+        incoming.push(...normalized);
+      } catch (error) {
+        log.error(`Failed to parse ${file.name}`, { error });
+        failedFiles.push(file.name);
+      }
+    }
+
     try {
-      const text = await file.text();
-      const rawData = JSON.parse(text);
+      const existing = this.state.get('rawData') || [];
+      const merged = this._mergeDeduped(existing, incoming);
+      const addedCount = merged.length - existing.length;
+      const skippedCount = incoming.length - addedCount;
 
-      // Normalize data
-      const normalized = this.normalizer.normalizeMany(rawData);
-      
-      log.info(`Data loaded: ${normalized.length} records`);
+      log.info(`Merged: ${merged.length} total (${addedCount} new, ${skippedCount} duplicates skipped)`);
 
-      // Update state
-      this.state.set('rawData', normalized);
-      this.state.set('filteredData', normalized);
+      this.state.set('rawData', merged);
+      this.state.set('filteredData', merged);
       this.state.set('isDataLoaded', true);
 
-      // Process data
-      this.processData(normalized);
+      this.processData(merged);
+      this.buildFilterUI(merged);
 
-      // Build filter UI
-      this.buildFilterUI(normalized);
-
-      this.showSuccess(`Loaded ${normalized.length} transactions successfully`);
+      const baseMsg = `Loaded ${addedCount} new transaction${addedCount !== 1 ? 's' : ''} (${merged.length} total${skippedCount > 0 ? `, ${skippedCount} duplicate${skippedCount !== 1 ? 's' : ''} skipped` : ''})`;
+      const msg = failedFiles.length
+        ? `${baseMsg}. Failed to parse: ${failedFiles.join(', ')}`
+        : baseMsg;
+      this.showSuccess(msg);
 
     } catch (error) {
-      log.error('Failed to process file', { error });
-      this.showError('Failed to load file. Please ensure it\'s valid JSON.');
+      log.error('Failed to update state after upload', { error });
+      this.showError('Failed to process uploaded files.');
     } finally {
       this.showLoading(false);
     }
+  }
+
+  /**
+   * Derive a stable deduplication key for a normalized transaction record.
+   * Priority: transactionBarcode (warehouse) → orderNumber (online) → composite fallback.
+   * @private
+   * @param {Object} record - Normalized record
+   * @returns {string} Dedup key
+   */
+  _dedupeKey(record) {
+    if (record.transactionBarcode) return `bc:${record.transactionBarcode}`;
+    if (record.orderNumber) return `on:${record.orderNumber}`;
+    // Composite fallback for records missing primary identifiers
+    return [
+      'comp',
+      record.transactionDateTime || record.transactionDate || '',
+      record.warehouseNumber ?? '',
+      record.registerNumber ?? '',
+      record.transactionNumber ?? '',
+      record.total ?? ''
+    ].join('|');
+  }
+
+  /**
+   * Merge incoming records into an existing array, skipping duplicates.
+   * First-seen record wins when keys collide.
+   * @private
+   * @param {Array<Object>} existing - Currently stored records
+   * @param {Array<Object>} incoming - New records to merge in
+   * @returns {Array<Object>} Merged, deduplicated array
+   */
+  _mergeDeduped(existing, incoming) {
+    const seen = new Set(existing.map(r => this._dedupeKey(r)));
+    const toAdd = incoming.filter(r => {
+      const key = this._dedupeKey(r);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return [...existing, ...toAdd];
   }
 
   /**

@@ -4,7 +4,7 @@
 // TODO: WORK IN PROGRESS - Untested
 
 const CONFIG = {
-    startDate: '01/01/2020', // Unified start date for both
+    startDate: '01/11/2026', // Unified start date for both
     endpoints: {
         url: 'https://ecom-api.costco.com/ebusiness/order/v1/orders/graphql',
         clientId: '481b1aec-aa3b-454b-b81b-48187e28f205'

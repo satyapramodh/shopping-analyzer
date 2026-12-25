@@ -208,3 +208,170 @@ describe('Integration: Data Flow', () => {
   });
 
 });
+
+// ---------------------------------------------------------------------------
+// Deduplication helpers (extracted from CostcoDashboardApp for unit testing)
+// ---------------------------------------------------------------------------
+
+function dedupeKey(record) {
+  if (record.transactionBarcode) return `bc:${record.transactionBarcode}`;
+  if (record.orderNumber) return `on:${record.orderNumber}`;
+  return [
+    'comp',
+    record.transactionDateTime || record.transactionDate || '',
+    record.warehouseNumber ?? '',
+    record.registerNumber ?? '',
+    record.transactionNumber ?? '',
+    record.total ?? ''
+  ].join('|');
+}
+
+function mergeDeduped(existing, incoming) {
+  const seen = new Set(existing.map(r => dedupeKey(r)));
+  const toAdd = incoming.filter(r => {
+    const key = dedupeKey(r);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return [...existing, ...toAdd];
+}
+
+// ---------------------------------------------------------------------------
+
+describe('Multi-file upload: deduplication', () => {
+
+  const warehouseRecord = (barcode, total = 50) => ({
+    transactionBarcode: barcode,
+    transactionDate: '2025-11-20',
+    transactionDateTime: '2025-11-20T20:41:00',
+    warehouseNumber: 1190,
+    registerNumber: 9,
+    transactionNumber: 322,
+    total
+  });
+
+  const onlineRecord = (orderNumber, total = 75) => ({
+    orderNumber,
+    transactionDate: '2025-09-23',
+    total
+  });
+
+  const fallbackRecord = (date, warehouse, register, txn, total) => ({
+    transactionDate: date,
+    transactionDateTime: `${date}T10:00:00`,
+    warehouseNumber: warehouse,
+    registerNumber: register,
+    transactionNumber: txn,
+    total
+  });
+
+  describe('dedupeKey()', () => {
+    it('uses transactionBarcode for warehouse records', () => {
+      const key = dedupeKey(warehouseRecord('ABC123'));
+      expect(key).to.equal('bc:ABC123');
+    });
+
+    it('uses orderNumber for online orders', () => {
+      const key = dedupeKey(onlineRecord('ORD-999'));
+      expect(key).to.equal('on:ORD-999');
+    });
+
+    it('uses composite fallback when both identifiers are absent', () => {
+      const rec = fallbackRecord('2025-11-20', 1190, 9, 322, 103.66);
+      const key = dedupeKey(rec);
+      expect(key).to.include('comp');
+      expect(key).to.include('2025-11-20');
+      expect(key).to.include('1190');
+    });
+
+    it('two records with same barcode produce identical keys', () => {
+      expect(dedupeKey(warehouseRecord('SAME'))).to.equal(dedupeKey(warehouseRecord('SAME', 99)));
+    });
+
+    it('two records with different barcodes produce distinct keys', () => {
+      expect(dedupeKey(warehouseRecord('AAA'))).to.not.equal(dedupeKey(warehouseRecord('BBB')));
+    });
+  });
+
+  describe('mergeDeduped()', () => {
+    it('appends new records to an empty existing array', () => {
+      const result = mergeDeduped([], [warehouseRecord('BC1'), warehouseRecord('BC2')]);
+      expect(result).to.have.lengthOf(2);
+    });
+
+    it('appends new records to existing records', () => {
+      const existing = [warehouseRecord('BC1')];
+      const incoming = [warehouseRecord('BC2'), warehouseRecord('BC3')];
+      const result = mergeDeduped(existing, incoming);
+      expect(result).to.have.lengthOf(3);
+    });
+
+    it('skips incoming records whose barcode already exists in state', () => {
+      const existing = [warehouseRecord('DUP')];
+      const incoming = [warehouseRecord('DUP'), warehouseRecord('NEW')];
+      const result = mergeDeduped(existing, incoming);
+      expect(result).to.have.lengthOf(2); // DUP kept once, NEW added
+      expect(result.filter(r => r.transactionBarcode === 'DUP')).to.have.lengthOf(1);
+    });
+
+    it('re-uploading the same file leaves state unchanged', () => {
+      const records = [warehouseRecord('BC1'), warehouseRecord('BC2')];
+      const first = mergeDeduped([], records);
+      const second = mergeDeduped(first, records); // upload same records again
+      expect(second).to.have.lengthOf(2);
+    });
+
+    it('skips duplicates within a single incoming batch (multi-select overlap)', () => {
+      // Both "files" contain the same record
+      const fileA = [warehouseRecord('SHARED'), warehouseRecord('ONLY-A')];
+      const fileB = [warehouseRecord('SHARED'), warehouseRecord('ONLY-B')];
+      const result = mergeDeduped([], [...fileA, ...fileB]);
+      expect(result).to.have.lengthOf(3); // SHARED once, ONLY-A, ONLY-B
+    });
+
+    it('deduplicates online orders by orderNumber', () => {
+      const existing = [onlineRecord('ORD-1')];
+      const incoming = [onlineRecord('ORD-1'), onlineRecord('ORD-2')];
+      const result = mergeDeduped(existing, incoming);
+      expect(result).to.have.lengthOf(2);
+      expect(result.filter(r => r.orderNumber === 'ORD-1')).to.have.lengthOf(1);
+    });
+
+    it('handles mixed warehouse and online records correctly', () => {
+      const existing = [warehouseRecord('BC1'), onlineRecord('ORD-1')];
+      const incoming = [
+        warehouseRecord('BC1'),  // dup
+        onlineRecord('ORD-1'),   // dup
+        warehouseRecord('BC2'),  // new
+        onlineRecord('ORD-2')    // new
+      ];
+      const result = mergeDeduped(existing, incoming);
+      expect(result).to.have.lengthOf(4);
+    });
+
+    it('deduplicates fallback-keyed records when primary IDs are absent', () => {
+      const rec = fallbackRecord('2025-01-01', 100, 5, 42, 99.99);
+      const duplicate = fallbackRecord('2025-01-01', 100, 5, 42, 99.99);
+      const result = mergeDeduped([rec], [duplicate]);
+      expect(result).to.have.lengthOf(1);
+    });
+
+    it('preserves original record order (existing first, new appended)', () => {
+      const existing = [warehouseRecord('FIRST')];
+      const incoming = [warehouseRecord('SECOND')];
+      const result = mergeDeduped(existing, incoming);
+      expect(result[0].transactionBarcode).to.equal('FIRST');
+      expect(result[1].transactionBarcode).to.equal('SECOND');
+    });
+
+    it('cumulative stats reflect only unique record totals', () => {
+      const existing = [warehouseRecord('BC1', 100)];
+      const incoming = [warehouseRecord('BC1', 100), warehouseRecord('BC2', 200)];
+      const merged = mergeDeduped(existing, incoming);
+      const total = merged.reduce((sum, r) => sum + r.total, 0);
+      expect(total).to.equal(300); // 100 + 200, not 100 + 100 + 200
+    });
+  });
+
+});
