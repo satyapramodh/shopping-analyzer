@@ -56,14 +56,10 @@ export class TableService {
   /**
    * Detect data type from cell content
    * @private
-   * @param {string} value - Cell text content
+   * @param {string} value - First nonblank cell text
    * @returns {string} Data type (from DataType enum)
    */
   _detectDataType(value) {
-    if (!value || value.trim() === '') {
-      return DataType.STRING;
-    }
-
     // Remove common formatting
     const cleaned = value.replace(/[$,%\s]/g, '');
 
@@ -288,18 +284,8 @@ export class TableService {
           ? SortDirection.DESC 
           : SortDirection.ASC;
 
-        // Reset other headers
-        headers.forEach(h => {
-          h.removeAttribute('data-order');
-          h.setAttribute('aria-sort', 'none');
-        });
-
-        // Update clicked header
-        th.setAttribute('data-order', newDirection);
-        th.setAttribute('aria-sort', newDirection === SortDirection.ASC ? 'ascending' : 'descending');
-
-        // Sort table
         this.sortTable(tableId, columnIndex, newDirection);
+        this._markSortedHeader(headers, columnIndex, newDirection);
 
         // Persist to URL if enabled
         if (persistState) {
@@ -321,10 +307,8 @@ export class TableService {
 
     // Apply initial sort if specified
     if (initialColumn !== null && initialColumn >= 0 && initialColumn < headers.length) {
-      const th = headers[initialColumn];
-      th.setAttribute('data-order', initialDirection);
-      th.setAttribute('aria-sort', initialDirection === SortDirection.ASC ? 'ascending' : 'descending');
       this.sortTable(tableId, initialColumn, initialDirection);
+      this._markSortedHeader(headers, initialColumn, initialDirection);
     }
 
     // Restore from URL params if available
@@ -333,6 +317,17 @@ export class TableService {
     }
 
     log.info(`Table ${tableId} is now sortable`);
+  }
+
+  /** @private */
+  _markSortedHeader(headers, columnIndex, direction) {
+    headers.forEach(header => {
+      header.removeAttribute('data-order');
+      header.setAttribute('aria-sort', 'none');
+    });
+    const active = headers[columnIndex];
+    active.setAttribute('data-order', direction);
+    active.setAttribute('aria-sort', direction === SortDirection.ASC ? 'ascending' : 'descending');
   }
 
   /**
@@ -368,10 +363,8 @@ export class TableService {
         const colIdx = parseInt(columnIndex, 10);
 
         if (!isNaN(colIdx) && colIdx >= 0 && colIdx < headers.length) {
-          const th = headers[colIdx];
-          th.setAttribute('data-order', direction);
-          th.setAttribute('aria-sort', direction === SortDirection.ASC ? 'ascending' : 'descending');
           this.sortTable(tableId, colIdx, direction);
+          this._markSortedHeader(headers, colIdx, direction);
           log.debug(`Restored sort state from URL: ${tableId}`, { columnIndex: colIdx, direction });
         }
       }

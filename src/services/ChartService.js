@@ -77,7 +77,7 @@ export class ChartService {
         return true;
       } catch (error) {
         log.error(`Error destroying chart: ${chartId}`, { error });
-        throw new ChartError(`Failed to destroy chart: ${chartId}`, { chartId, cause: error });
+        throw new ChartError(chartId, 'Failed to destroy chart', error);
       }
     }
     return false;
@@ -228,26 +228,26 @@ export class ChartService {
   createChart(chartId, type, data, customOptions = {}) {
     // Validate inputs
     if (!chartId || typeof chartId !== 'string') {
-      throw new ChartError('Invalid chartId provided', { chartId });
+      throw new ChartError(chartId, 'Invalid chartId provided');
     }
 
     if (!type || typeof type !== 'string') {
-      throw new ChartError('Invalid chart type provided', { chartId, type });
+      throw new ChartError(chartId, 'Invalid chart type provided');
     }
 
     if (!data || !data.datasets) {
-      throw new ChartError('Invalid chart data provided (missing datasets)', { chartId, data });
+      throw new ChartError(chartId, 'Invalid chart data provided (missing datasets)');
     }
 
     // Get canvas element
     const canvas = document.getElementById(chartId);
     if (!canvas) {
-      throw new ChartError(`Canvas element not found: ${chartId}`, { chartId });
+      throw new ChartError(chartId, 'Canvas element not found');
     }
 
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      throw new ChartError(`Could not get 2D context for canvas: ${chartId}`, { chartId });
+      throw new ChartError(chartId, 'Could not get 2D context for canvas');
     }
 
     // Destroy existing chart if present (prevents memory leaks)
@@ -280,7 +280,7 @@ export class ChartService {
       return chart;
     } catch (error) {
       log.error(`Failed to create chart: ${chartId}`, { error });
-      throw new ChartError(`Failed to create chart: ${chartId}`, { chartId, type, cause: error });
+      throw new ChartError(chartId, 'Failed to create chart', error);
     }
   }
 
@@ -295,7 +295,7 @@ export class ChartService {
   updateChartData(chartId, newData) {
     const chart = this.charts.get(chartId);
     if (!chart) {
-      throw new ChartError(`Chart not found: ${chartId}`, { chartId });
+      throw new ChartError(chartId, 'Chart not found');
     }
 
     try {
@@ -307,7 +307,7 @@ export class ChartService {
       log.debug(`Chart data updated: ${chartId}`);
     } catch (error) {
       log.error(`Failed to update chart: ${chartId}`, { error });
-      throw new ChartError(`Failed to update chart: ${chartId}`, { chartId, cause: error });
+      throw new ChartError(chartId, 'Failed to update chart', error);
     }
   }
 
@@ -320,16 +320,17 @@ export class ChartService {
   updateChartOptions(chartId, newOptions) {
     const chart = this.charts.get(chartId);
     if (!chart) {
-      throw new ChartError(`Chart not found: ${chartId}`, { chartId });
+      throw new ChartError(chartId, 'Chart not found');
     }
 
     try {
-      chart.options = this._mergeOptions(chart.options, newOptions);
+      // Merge raw settings, not Chart.js's resolved options proxy.
+      chart.options = this._mergeOptions(chart.config.options, newOptions);
       chart.update();
       log.debug(`Chart options updated: ${chartId}`);
     } catch (error) {
       log.error(`Failed to update chart options: ${chartId}`, { error });
-      throw new ChartError(`Failed to update chart options: ${chartId}`, { chartId, cause: error });
+      throw new ChartError(chartId, 'Failed to update chart options', error);
     }
   }
 
@@ -340,7 +341,7 @@ export class ChartService {
    */
   setTheme(theme) {
     if (theme !== 'dark' && theme !== 'light') {
-      throw new ChartError('Invalid theme. Must be "dark" or "light"', { theme });
+      throw new ChartError('all', 'Invalid theme. Must be "dark" or "light"');
     }
 
     this.theme = theme;
@@ -349,8 +350,8 @@ export class ChartService {
     // Update all existing charts
     for (const [chartId, chart] of this.charts.entries()) {
       try {
-        const newOptions = this._buildOptions(chart.config.type, {});
-        chart.options = this._mergeOptions(chart.options, newOptions);
+        const newOptions = this._buildOptions(chart.config.type);
+        chart.options = this._mergeOptions(chart.config.options, newOptions);
         chart.update();
       } catch (error) {
         log.error(`Failed to update theme for chart: ${chartId}`, { error });

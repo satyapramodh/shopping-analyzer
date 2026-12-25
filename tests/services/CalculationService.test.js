@@ -4,7 +4,9 @@
  */
 
 import { describe, it, expect, beforeEach } from '../setup.js';
-import { CalculationService } from '../../src/services/CalculationService.js';
+import { CalculationService, getCalculationService } from '../../src/services/CalculationService.js';
+import { MemoizedCalculationService, getMemoizedCalculationService, useMemoizedCalculations } from '../../src/services/MemoizedCalculationService.js';
+import { DataValidationError } from '../../src/utils/errors.js';
 
 describe('CalculationService', () => {
   let service;
@@ -12,6 +14,89 @@ describe('CalculationService', () => {
   beforeEach(() => {
     service = new CalculationService();
   });
+
+  it('shares default calculations separately from the optional cache', () => {
+    expect(getCalculationService()).to.equal(getCalculationService());
+    expect(useMemoizedCalculations()).to.equal(getMemoizedCalculationService()).and.not.equal(getCalculationService());
+  });
+
+  it('reuses repeated calculations and can clear every cache', () => {
+    const cached = new MemoizedCalculationService();
+    for (let i = 0; i < 2; i++) {
+      expect(cached.calculateRewards(100)).to.equal(2);
+      expect(cached.calculateRefundRate(100, 12)).to.equal(12);
+      expect(cached.calculateAveragePurchase(100, 2)).to.equal(50);
+      expect(cached.calculateGasMetrics([{ totalPrice: 12, gallons: 4 }]).avgPricePerGallon).to.equal(3);
+      expect(cached.calculateDiscountEffectiveness(100, 80).saved).to.equal(20);
+      expect(cached.calculateStandardDeviation([1, 3]).stdDev).to.equal(1);
+      expect(cached.calculatePercentile(2, [1, 3])).to.equal(50);
+    }
+    expect(Object.values(cached.getCacheStats())).to.deep.equal([1, 1, 1, 1, 1, 1, 1]);
+    cached.clearCaches();
+    expect(Object.values(cached.getCacheStats())).to.deep.equal([0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it('distinguishes averaging over items from averaging over months including refunds', () => {
+    expect(service.calculateAverageItemPrice(30, 4)).to.equal(7.5);
+    expect(service.calculateAverageItemPrice(30, 0)).to.equal(0);
+    expect(service.calculateMonthlyAverage({ Jan: 30, Feb: -10 })).to.equal(10);
+    expect(service.calculateMonthlyAverage({})).to.equal(0);
+  });
+
+  it('nets category refunds and groups uncategorized spend', () => {
+    expect(service.aggregateByCategory([
+      { category: 'Home', amount: 30 }, { category: 'Home', amount: -40 }, { amount: 5 }, {}
+    ])).to.deep.equal({ Home: -10, Other: 5 });
+  });
+
+  it('reports declines and distinguishes a first year of spending from absent data', () => {
+    const growth = years => service.calculateYearOverYearGrowth(years, 2025, 2024);
+    expect(growth({ 2024: 40, 2025: 30 })).to.deep.equal({
+      growth: -10, growthPercent: -25, current: 30, previous: 40
+    });
+    expect(growth({ 2025: 30 })).to.include({ growth: 30, growthPercent: 100 });
+    expect(growth({})).to.include({ growth: 0, growthPercent: 0 });
+  });
+
+  it('rounds elapsed days and distinguishes missing dates from same-day returns', () => {
+    const start = new Date('2025-01-01T00:00Z');
+    expect(service.calculateDaysKept(start, start)).to.equal(0);
+    expect(service.calculateDaysKept(start, new Date('2025-01-02T15:00Z'))).to.equal(2);
+    for (const invalid of [null, new Date(NaN)]) {
+      expect(service.calculateDaysKept(invalid, start)).to.be.null;
+      expect(service.calculateDaysKept(start, invalid)).to.be.null;
+    }
+  });
+
+  it('accepts amount and unit aliases but does not match a different item or price', () => {
+    expect(service.classifyRefundType({})).to.be.null;
+    const history = [{ productName: 'Milk', unitPrice: 5 }, { productName: 'Rice', unitPrice: 7 }];
+    expect(service.classifyRefundType({ productName: 'Rice', amount: -5, unit: -1, unitPrice: 5 }, history))
+      .to.deep.equal({ type: 'FULL_RETURN', amount: 5, matchedPurchase: false });
+  });
+
+  it('weights gas prices by gallons for both transaction and total inputs', () => {
+    const totals = { totalSpent: 40, totalGallons: 10 };
+    expect(service.calculateGasMetrics([{ totalPrice: 30, gallons: 8 }, { totalPrice: 10, gallons: 2 }, {}]))
+      .to.include({ ...totals, avgPricePerGallon: 4 });
+    expect(service.calculateGasMetrics(totals)).to.deep.equal({ ...totals, avgPricePerGallon: 4 });
+    expect(service.calculateGasMetrics({ totalSpent: 40, totalGallons: 0 }).avgPricePerGallon).to.equal(0);
+  });
+
+  for (const [method, invalidInputs] of Object.entries({
+    calculateAverageItemPrice: [[-1, 1], [1, -1]],
+    calculateGasMetrics: [[null], ['bad'], [{ totalSpent: -1 }], [{ totalSpent: 1, totalGallons: -1 }]],
+    calculateMonthlyAverage: [[null], [1]],
+    classifyRefundType: [[null], [1], [{}, {}]],
+    aggregateByCategory: [[{}]],
+    calculateYearOverYearGrowth: [[null], [1]],
+    calculateDiscountEffectiveness: [[-1, 0], [1, -1]],
+    calculatePercentile: [['bad', [1]], [1, null]]
+  })) {
+    it(`${method} rejects invalid inputs`, () => {
+      for (const args of invalidInputs) expect(() => service[method](...args)).to.throw(DataValidationError);
+    });
+  }
 
   describe('calculateRewards', () => {
     it('should calculate rewards at 2% rate', () => {

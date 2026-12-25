@@ -75,6 +75,7 @@ export class VirtualScrollService {
     
     // Store instance state
     const instance = {
+      instanceId,
       table,
       container,
       data,
@@ -87,13 +88,9 @@ export class VirtualScrollService {
       }
     };
 
+    this._render(instance, true);
+    this._attachScrollListener(instance);
     this.instances.set(instanceId, instance);
-    
-    // Initial render
-    this._render(instanceId);
-    
-    // Attach scroll listener
-    this._attachScrollListener(instanceId);
     
     log.info('Virtual scroll initialized', { 
       instanceId, 
@@ -144,14 +141,11 @@ export class VirtualScrollService {
    * Attach scroll event listener
    * @private
    */
-  _attachScrollListener(instanceId) {
-    const instance = this.instances.get(instanceId);
-    if (!instance) return;
-
+  _attachScrollListener(instance) {
     const scrollHandler = () => {
       const scrollTop = instance.container.scrollTop;
       instance.state.scrollTop = scrollTop;
-      this._render(instanceId);
+      this._render(instance, false);
     };
 
     instance.container.addEventListener('scroll', scrollHandler, { passive: true });
@@ -164,11 +158,8 @@ export class VirtualScrollService {
    * Render visible rows
    * @private
    */
-  _render(instanceId) {
-    const instance = this.instances.get(instanceId);
-    if (!instance) return;
-
-    const { data, config, state, table } = instance;
+  _render(instance, dataChanged) {
+    const { instanceId, data, config, state, table } = instance;
     const { rowHeight, bufferRows } = config;
 
     // Calculate visible range
@@ -179,8 +170,8 @@ export class VirtualScrollService {
     const startIndex = Math.max(0, Math.floor(state.scrollTop / rowHeight) - bufferRows);
     const endIndex = Math.min(totalRows, startIndex + visibleRows + (bufferRows * 2));
 
-    // Only re-render if range changed
-    if (startIndex === state.startIndex && endIndex === state.endIndex) {
+    // Only scrolling can reuse the current rows.
+    if (!dataChanged && startIndex === state.startIndex && endIndex === state.endIndex) {
       return;
     }
 
@@ -278,7 +269,7 @@ export class VirtualScrollService {
     instance.state.scrollTop = 0;
     instance.container.scrollTop = 0;
     
-    this._render(instanceId);
+    this._render(instance, true);
     
     log.info('Data updated', { instanceId, newRowCount: newData.length });
   }
@@ -316,9 +307,7 @@ export class VirtualScrollService {
     if (!instance) return;
 
     // Remove scroll listener
-    if (instance.scrollHandler) {
-      instance.container.removeEventListener('scroll', instance.scrollHandler);
-    }
+    instance.container.removeEventListener('scroll', instance.scrollHandler);
 
     // Restore original structure
     const table = instance.table;

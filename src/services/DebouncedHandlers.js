@@ -47,11 +47,7 @@ export class DebouncedHandlers {
       throw new TypeError('searchFn must be a function');
     }
 
-    const debounced = debounce(searchFn, delay);
-    this.handlers.set('search', debounced);
-    
-    log.debug('Search handler created', { delay });
-    return debounced;
+    return this.createCustomHandler('search', searchFn, delay);
   }
 
   /**
@@ -72,11 +68,7 @@ export class DebouncedHandlers {
       throw new TypeError('filterFn must be a function');
     }
 
-    const debounced = debounce(filterFn, delay);
-    this.handlers.set('filter', debounced);
-    
-    log.debug('Filter handler created', { delay });
-    return debounced;
+    return this.createCustomHandler('filter', filterFn, delay);
   }
 
   /**
@@ -95,15 +87,11 @@ export class DebouncedHandlers {
       throw new TypeError('calcFn must be a function');
     }
 
-    const debounced = debounce(calcFn, delay);
-    this.handlers.set('heavyCalc', debounced);
-    
-    log.debug('Heavy calculation handler created', { delay });
-    return debounced;
+    return this.createCustomHandler('heavyCalc', calcFn, delay);
   }
 
   /**
-   * Create a custom debounced handler
+   * Register a handler, cancelling pending work under the same key.
    * @param {string} key - Identifier for this handler
    * @param {Function} fn - Function to execute after debounce
    * @param {number} delay - Delay in milliseconds
@@ -115,6 +103,7 @@ export class DebouncedHandlers {
     }
 
     const debounced = debounce(fn, delay);
+    this.handlers.get(key)?.cancel();
     this.handlers.set(key, debounced);
     
     log.debug('Custom handler created', { key, delay });
@@ -136,10 +125,8 @@ export class DebouncedHandlers {
   cancelAll() {
     log.debug('Cancelling all pending operations');
     
-    for (const [key, handler] of this.handlers.entries()) {
-      if (handler && handler.cancel) {
-        handler.cancel();
-      }
+    for (const handler of this.handlers.values()) {
+      handler.cancel();
     }
     
     log.info('All pending operations cancelled');
@@ -151,10 +138,8 @@ export class DebouncedHandlers {
   flushAll() {
     log.debug('Flushing all pending operations');
     
-    for (const [key, handler] of this.handlers.entries()) {
-      if (handler && handler.flush) {
-        handler.flush();
-      }
+    for (const handler of this.handlers.values()) {
+      handler.flush();
     }
     
     log.info('All pending operations flushed');
