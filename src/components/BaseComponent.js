@@ -102,6 +102,7 @@ export class BaseComponent {
     // Unsubscribe from state changes
     this.unsubscribers.forEach(unsub => unsub());
     this.unsubscribers = [];
+    this.isInitialized = false;
 
     log.debug(`${this.name} destroyed`);
   }

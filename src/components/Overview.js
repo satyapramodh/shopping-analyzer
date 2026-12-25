@@ -7,8 +7,7 @@
 import { BaseComponent } from './BaseComponent.js';
 import { logger } from '../utils/logger.js';
 import { formatMoney } from '../utils/formatters.js';
-import { buildItemSummaries } from '../utils/dataTransforms.js';
-import { getCalculationService } from '../services/CalculationService.js';
+import { annualRewards, buildItemSummaries } from '../utils/dataTransforms.js';
 
 const log = logger.createChild('OverviewComponent');
 
@@ -66,10 +65,6 @@ function getDeptName(deptId) {
 export class OverviewComponent extends BaseComponent {
   constructor() {
     super('Overview', 'overview');
-    this.calc = getCalculationService();
-    
-    // Sankey chart state
-    this.sankeyDrillLevel = 0; // 0 = departments, 1 = products in dept
     this.selectedDept = null;
     this.sankeyYear = 'all';
     this.currentData = [];
@@ -108,27 +103,34 @@ export class OverviewComponent extends BaseComponent {
    * @private
    */
   setupSankeyControls() {
-    const yearFilter = document.getElementById('sankeyYearFilter');
-    const resetBtn = document.getElementById('sankeyResetBtn');
-    
-    if (yearFilter) {
-      yearFilter.addEventListener('change', (e) => {
-        this.sankeyYear = e.target.value;
-        this.sankeyDrillLevel = 0;
-        this.selectedDept = null;
-        this.renderSankeyChart(this.currentData);
-        this.updateSankeyBreadcrumb();
-      });
+    const controls = new AbortController();
+    this.unsubscribers.push(() => controls.abort());
+    const options = { signal: controls.signal };
+    document.getElementById('sankeyYearFilter')?.addEventListener('change', (e) => {
+      this.sankeyYear = e.target.value;
+      this.resetSankey();
+    }, options);
+    document.getElementById('sankeyResetBtn')?.addEventListener('click', () => this.resetSankey(), options);
+    document.getElementById('sankeyBreadcrumb')?.addEventListener('click', (e) => {
+      if (e.target.id !== 'sankeyBackLink') return;
+      e.preventDefault();
+      this.resetSankey();
+    }, options);
+  }
+
+  resetSankey() {
+    this.selectedDept = null;
+    this.renderSankeyChart();
+  }
+
+  destroy() {
+    super.destroy();
+    for (const id of ['sankeyChart', 'monthlyChart', 'deptPieChart']) {
+      this.chartService.destroyChart(id);
     }
-    
-    if (resetBtn) {
-      resetBtn.addEventListener('click', () => {
-        this.sankeyDrillLevel = 0;
-        this.selectedDept = null;
-        this.renderSankeyChart(this.currentData);
-        this.updateSankeyBreadcrumb();
-      });
-    }
+    this.currentData = [];
+    this.selectedDept = null;
+    this.sankeyYear = 'all';
   }
 
   /**
@@ -179,7 +181,7 @@ export class OverviewComponent extends BaseComponent {
     // Render charts
     this.renderMonthlyChart(data);
     this.renderDepartmentChart(data);
-    this.renderSankeyChart(data);
+    this.renderSankeyChart();
     
     // Render tables
     this.renderTopSpendersTable(itemStats);
@@ -200,6 +202,7 @@ export class OverviewComponent extends BaseComponent {
       }
     });
     
+    if (!years.has(this.sankeyYear)) this.sankeyYear = 'all';
     const select = document.getElementById('sankeyYearFilter');
     if (!select) return;
     
@@ -223,213 +226,48 @@ export class OverviewComponent extends BaseComponent {
     const breadcrumb = document.getElementById('sankeyBreadcrumb');
     if (!breadcrumb) return;
     
-    if (this.sankeyDrillLevel === 0) {
+    if (!this.selectedDept) {
       breadcrumb.innerHTML = '<strong>View:</strong> Total Spend → Departments';
-    } else if (this.sankeyDrillLevel === 1 && this.selectedDept) {
-      const deptName = getDeptName(this.selectedDept);
+    } else {
+      const deptName = this.escapeHtml(getDeptName(this.selectedDept));
       breadcrumb.innerHTML = `<strong>View:</strong> <a href="#" id="sankeyBackLink" style="color: var(--accent-color);">All Departments</a> → ${deptName} → Products`;
-      
-      // Add back link handler
-      const backLink = document.getElementById('sankeyBackLink');
-      if (backLink) {
-        backLink.addEventListener('click', (e) => {
-          e.preventDefault();
-          this.sankeyDrillLevel = 0;
-          this.selectedDept = null;
-          this.renderSankeyChart(this.currentData);
-          this.updateSankeyBreadcrumb();
-        });
-      }
     }
   }
 
   /**
    * Render Sankey flow chart showing spending distribution
    * @private
-   * @param {Array<Object>} data - Transaction data
    */
-  renderSankeyChart(data) {
-    if (!data || data.length === 0) {
-      log.debug('No data for Sankey chart');
-      return;
+  renderSankeyChart() {
+    const selected = this.selectedDept;
+    const spend = new Map();
+    for (const record of this.currentData) {
+      if (this.sankeyYear !== 'all' && !record.transactionDate?.startsWith(this.sankeyYear)) continue;
+      for (const item of record.itemArray || []) {
+        if (!(item.amount > 0)) continue;
+        const dept = String(item.itemDepartmentNumber || 'Other');
+        if (selected && dept !== selected) continue;
+        const key = selected ? item.itemDescription01 || `Item #${item.itemNumber || 'Unknown'}` : dept;
+        spend.set(key, (spend.get(key) || 0) + item.amount);
+      }
     }
 
-    // Filter by selected year if not 'all'
-    let filteredData = data;
-    if (this.sankeyYear !== 'all') {
-      filteredData = data.filter(record => {
-        return record.transactionDate && record.transactionDate.startsWith(this.sankeyYear);
-      });
-    }
-
-    // Check if we're at department level or drilled into a specific department
-    if (this.sankeyDrillLevel === 0) {
-      this.renderSankeyDepartments(filteredData);
-    } else if (this.sankeyDrillLevel === 1 && this.selectedDept) {
-      this.renderSankeyProducts(filteredData, this.selectedDept);
-    }
-    
+    // A global filter can remove the department currently being viewed.
+    if (selected && !spend.size) return this.resetSankey();
     this.updateSankeyBreadcrumb();
-  }
-
-  /**
-   * Render Sankey chart showing Total → Departments flow
-   * @private
-   * @param {Array<Object>} data - Filtered transaction data
-   */
-  renderSankeyDepartments(data) {
-    // Aggregate spending by department
-    const deptSpend = new Map();
-    let totalSpend = 0;
-
-    data.forEach(record => {
-      if (record.itemArray) {
-        record.itemArray.forEach(item => {
-          const amount = item.amount || 0;
-          if (amount <= 0) return; // Skip refunds/discounts
-          
-          const dept = String(item.itemDepartmentNumber || 'Other');
-          deptSpend.set(dept, (deptSpend.get(dept) || 0) + amount);
-          totalSpend += amount;
-        });
-      }
-    });
-
-    if (totalSpend === 0) {
-      log.debug('No positive spending for Sankey');
+    if (!spend.size || !document.getElementById('sankeyChart')) {
+      this.chartService.destroyChart('sankeyChart');
       return;
     }
 
-    // Build Sankey data - flows from Total to each department
-    const sankeyData = [];
-    const sortedDepts = Array.from(deptSpend.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 15); // Top 15 departments
-
-    sortedDepts.forEach(([dept, amount]) => {
-      const deptName = getDeptName(dept);
-      sankeyData.push({
-        from: 'Total Spend',
-        to: deptName,
-        flow: amount,
-        deptId: dept
+    const from = selected ? getDeptName(selected) : 'Total Spend';
+    const flows = [...spend].sort((a, b) => b[1] - a[1])
+      .slice(0, selected ? 20 : 15)
+      .map(([key, flow]) => {
+        if (!selected) return { from, to: getDeptName(key), flow, deptId: key };
+        return { from, to: key.length > 25 ? key.substring(0, 22) + '...' : key, flow };
       });
-    });
 
-    // Create color mapping
-    const colors = [
-      '#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6',
-      '#ec4899', '#14b8a6', '#f97316', '#6366f1', '#84cc16',
-      '#06b6d4', '#a855f7', '#f43f5e', '#22c55e', '#eab308'
-    ];
-
-    const colorMap = { 'Total Spend': '#60a5fa' };
-    sortedDepts.forEach(([dept], idx) => {
-      const deptName = getDeptName(dept);
-      colorMap[deptName] = colors[idx % colors.length];
-    });
-
-    // Create chart using Chart.js Sankey type
-    this.chartService.destroyChart('sankeyChart');
-    
-    const canvas = document.getElementById('sankeyChart');
-    if (!canvas) return;
-    
-    const ctx = canvas.getContext('2d');
-    const isDark = document.body.getAttribute('data-theme') === 'dark';
-
-    const chart = new Chart(ctx, {
-      type: 'sankey',
-      data: {
-        datasets: [{
-          label: 'Spending Flow',
-          data: sankeyData,
-          colorFrom: (c) => colorMap[c.dataset.data[c.dataIndex].from] || '#888',
-          colorTo: (c) => colorMap[c.dataset.data[c.dataIndex].to] || '#888',
-          colorMode: 'gradient',
-          size: 'max'
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          tooltip: {
-            callbacks: {
-              label: (ctx) => {
-                const item = ctx.dataset.data[ctx.dataIndex];
-                return `${item.from} → ${item.to}: ${formatMoney(item.flow)}`;
-              }
-            }
-          }
-        },
-        onClick: (event, elements) => {
-          if (elements.length > 0) {
-            const idx = elements[0].index;
-            const item = sankeyData[idx];
-            if (item && item.deptId) {
-              this.selectedDept = item.deptId;
-              this.sankeyDrillLevel = 1;
-              this.renderSankeyChart(this.currentData);
-            }
-          }
-        }
-      }
-    });
-
-    // Register the chart
-    this.chartService.charts.set('sankeyChart', chart);
-    log.debug('Sankey department chart rendered', { deptCount: sortedDepts.length });
-  }
-
-  /**
-   * Render Sankey chart showing Department → Products flow
-   * @private
-   * @param {Array<Object>} data - Filtered transaction data
-   * @param {string} deptId - Department ID to drill into
-   */
-  renderSankeyProducts(data, deptId) {
-    // Aggregate products within this department
-    const productSpend = new Map();
-    let deptTotal = 0;
-    const deptName = getDeptName(deptId);
-
-    data.forEach(record => {
-      if (record.itemArray) {
-        record.itemArray.forEach(item => {
-          const itemDept = String(item.itemDepartmentNumber || 'Other');
-          if (itemDept !== deptId) return;
-          
-          const amount = item.amount || 0;
-          if (amount <= 0) return;
-          
-          const productName = item.itemDescription01 || `Item #${item.itemNumber || 'Unknown'}`;
-          productSpend.set(productName, (productSpend.get(productName) || 0) + amount);
-          deptTotal += amount;
-        });
-      }
-    });
-
-    if (deptTotal === 0) {
-      log.debug('No products in selected department');
-      return;
-    }
-
-    // Build Sankey data
-    const sankeyData = [];
-    const sortedProducts = Array.from(productSpend.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 20); // Top 20 products
-
-    sortedProducts.forEach(([product, amount]) => {
-      sankeyData.push({
-        from: deptName,
-        to: product.length > 25 ? product.substring(0, 22) + '...' : product,
-        flow: amount
-      });
-    });
-
-    // Create color mapping
     const colors = [
       '#3b82f6', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6',
       '#ec4899', '#14b8a6', '#f97316', '#6366f1', '#84cc16',
@@ -437,52 +275,31 @@ export class OverviewComponent extends BaseComponent {
       '#0ea5e9', '#d946ef', '#64748b', '#78716c', '#fb923c'
     ];
 
-    const colorMap = {};
-    colorMap[deptName] = '#60a5fa';
-    sortedProducts.forEach(([product], idx) => {
-      const displayName = product.length > 25 ? product.substring(0, 22) + '...' : product;
-      colorMap[displayName] = colors[idx % colors.length];
-    });
-
-    // Create chart
-    this.chartService.destroyChart('sankeyChart');
-    
-    const canvas = document.getElementById('sankeyChart');
-    if (!canvas) return;
-    
-    const ctx = canvas.getContext('2d');
-
-    const chart = new Chart(ctx, {
-      type: 'sankey',
-      data: {
-        datasets: [{
-          label: 'Product Breakdown',
-          data: sankeyData,
-          colorFrom: (c) => colorMap[c.dataset.data[c.dataIndex].from] || '#888',
-          colorTo: (c) => colorMap[c.dataset.data[c.dataIndex].to] || '#888',
-          colorMode: 'gradient',
-          size: 'max'
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          tooltip: {
-            callbacks: {
-              label: (ctx) => {
-                const item = ctx.dataset.data[ctx.dataIndex];
-                return `${item.from} → ${item.to}: ${formatMoney(item.flow)}`;
-              }
-            }
+    this.chartService.createChart('sankeyChart', 'sankey', {
+      datasets: [{
+        label: selected ? 'Product Breakdown' : 'Spending Flow',
+        data: flows,
+        colorFrom: '#60a5fa',
+        colorTo: ctx => colors[ctx.dataIndex],
+        colorMode: 'gradient',
+        size: 'max'
+      }]
+    }, {
+      scales: { x: { display: false }, y: { display: false } },
+      plugins: {
+        tooltip: {
+          callbacks: {
+            label: ({ raw }) => `${raw.from} → ${raw.to}: ${formatMoney(raw.flow)}`
           }
         }
+      },
+      onClick: (event, elements) => {
+        const dept = flows[elements[0]?.index]?.deptId;
+        if (!dept) return;
+        this.selectedDept = dept;
+        this.renderSankeyChart();
       }
     });
-
-    // Register the chart
-    this.chartService.charts.set('sankeyChart', chart);
-    log.debug('Sankey product chart rendered', { productCount: sortedProducts.length, dept: deptName });
   }
 
   /**
@@ -543,38 +360,16 @@ export class OverviewComponent extends BaseComponent {
    * @param {Array<Object>} data - Transaction data
    */
   renderRewardsTable(data) {
-    // Aggregate by year
-    const yearlySpend = {};
-    
-    data.forEach(record => {
-      if (!record.transactionDate) return;
-      
-      const year = record.transactionDate.substring(0, 4);
-      const isGas = record.receiptType === 'Gas Station' || 
-                    record.documentType === 'FuelReceipts';
-      
-      // Only non-gas subtotal is rewards-eligible
-      if (!isGas) {
-        const eligible = record.subTotal || record.total || 0;
-        yearlySpend[year] = (yearlySpend[year] || 0) + eligible;
-      }
-    });
-
-    const years = Object.keys(yearlySpend).sort().reverse();
     const tbody = document.querySelector('#rewardsTable tbody');
     if (!tbody) return;
 
-    tbody.innerHTML = years.map(year => {
-      const spend = yearlySpend[year];
-      const reward = this.calc.calculateRewards(Math.max(0, spend));
-      return `
+    tbody.innerHTML = annualRewards(data).map(({ year, spend, reward }) => `
         <tr>
-          <td>${year}</td>
+          <td>${this.escapeHtml(year)}</td>
           <td class="money">${formatMoney(spend)}</td>
           <td class="money pos">${formatMoney(reward)}</td>
         </tr>
-      `;
-    }).join('');
+      `).join('');
   }
 
   /**

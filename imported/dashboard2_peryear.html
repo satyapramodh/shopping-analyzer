@@ -7,6 +7,7 @@
  
   <!-- Chart.js Library -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="../src/refundAttribution.js"></script>
  
   <style>
     :root {
@@ -280,6 +281,7 @@
         </div>
       </div>
       <div id="status" class="status"></div>
+      <p id="attributionNotice" role="status" hidden>Purchase matching unavailable. Using actual refund dates and locations.</p>
     </div>  </header>
  
   <!-- MERCHANDISE SECTION -->
@@ -314,7 +316,7 @@
     <div class="summary-card gold">
       <div class="label" style="color:#b45309">Est. Executive Reward</div>
       <div class="value" id="totalRewards" style="color:#b45309">–</div>
-      <div class="sub">2% of Annual Subtotals</div>
+      <div class="sub">2% of annual subtotals, up to $1,000 per year</div>
     </div>
   </section>
  
@@ -489,8 +491,8 @@
  
   // Helper to generate "YYYY-MM" keys for sorting
   function getSortableMonthKey(dateObj) {
-    const y = dateObj.getFullYear();
-    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const y = dateObj.getUTCFullYear();
+    const m = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
     return `${y}-${m}`;
   }
  
@@ -502,6 +504,7 @@
    
    // Global original receipts (for year filtering)
   let originalReceipts = [];
+  document.getElementById("attributionNotice").hidden = typeof window.attributeRefunds === "function";
 
   // --- 2. DATA PROCESSING ---
   function processData(receipts) {
@@ -512,8 +515,8 @@
     const dates = receipts.map(r => new Date(r.transactionDate));
     const minDate = new Date(Math.min(...dates));
     const maxDate = new Date(Math.max(...dates));
-    const minYear = minDate.getFullYear();
-    const maxYear = maxDate.getFullYear();
+    const minYear = minDate.getUTCFullYear();
+    const maxYear = maxDate.getUTCFullYear();
     const dateRangeStr = (minYear === maxYear)
       ? `${minYear}`
       : `${minYear} - ${maxYear}`;
@@ -546,7 +549,7 @@
     receipts.forEach(r => {
       const date = new Date(r.transactionDate);
       const monthKey = getSortableMonthKey(date);
-      const year = date.getFullYear();
+      const year = date.getUTCFullYear();
       const locName = (r.warehouseName || "Unknown").trim();
       const total = Number(r.total) || 0;
  
@@ -607,7 +610,7 @@
             const unit = Number(item.unit) || 0;
             const amount = Number(item.amount) || 0;
  
-            if (!item.itemNumber || unit <= 0 || amount <= 0) return;
+            if (!item.itemNumber || unit <= 0 || amount <= 0 || item.itemDescription01?.trim().startsWith('/')) return;
  
             // Item Key
             const key = item.itemNumber;
@@ -683,7 +686,7 @@
  
     years.forEach(year => {
       const sub = merch.subtotalByYear.get(year);
-      const reward = sub * 0.02;
+      const reward = Math.min(1000, Math.max(0, sub * 0.02));
       grandTotalRewards += reward;
       rewardsBody.innerHTML += `
         <tr>
@@ -945,7 +948,7 @@ document.getElementById("fileInput").addEventListener("change", (e) => {
         document.getElementById("status").textContent = `Success! Loaded ${json.length} receipts.`;
 
         // Save full dataset for later filtering
-        originalReceipts = json;
+        originalReceipts = window.attributeRefunds ? window.attributeRefunds(json) : json;
 
         // Initial render with all years
         const processed = processData(originalReceipts);
@@ -956,7 +959,7 @@ document.getElementById("fileInput").addEventListener("change", (e) => {
           originalReceipts
             .map(r => new Date(r.transactionDate))
             .filter(d => !isNaN(d))
-            .map(d => d.getFullYear())
+            .map(d => d.getUTCFullYear())
         );
         const years = Array.from(yearsSet).sort((a, b) => a - b);
 
@@ -993,7 +996,7 @@ document.getElementById("fileInput").addEventListener("change", (e) => {
       const yr = Number(selected);
       filtered = originalReceipts.filter(r => {
         const d = new Date(r.transactionDate);
-        return d.getFullYear() === yr;
+        return d.getUTCFullYear() === yr;
       });
     }
 

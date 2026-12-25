@@ -123,17 +123,23 @@ export class RefundsComponent extends BaseComponent {
    */
   renderTables() {
     if (this.returnsBody) {
-      // Refund insights don't associate returns with purchase dates or holding periods.
       const rows = this.summary.returns.map((entry) => `
         <tr>
           <td>${entry.name}</td>
-          <td>${entry.returnDate ? formatDate(entry.returnDate) : '-'}</td>
-          <td>-</td>
-          <td>-</td>
+          <td><time>${entry.returnDate ? formatDate(entry.returnDate.getTime()) : '-'}</time></td>
+          <td>${entry.buyDate ? formatDate(entry.buyDate.getTime()) : '-'}</td>
+          <td>${entry.daysKept ?? '-'}</td>
           <td class="money">${formatMoney(entry.amount)}</td>
         </tr>
       `).join('');
       this.returnsBody.innerHTML = rows || '<tr><td colspan="5">No returns</td></tr>';
+      this.returnsBody.querySelectorAll('time').forEach((time, index) => {
+        const timestamp = this.summary.returns[index].returnDateTime;
+        if (timestamp) {
+          time.dateTime = timestamp;
+          time.title = timestamp;
+        }
+      });
     }
     if (this.adjustmentsBody) {
       const rows = this.summary.adjustments.map((entry) => `

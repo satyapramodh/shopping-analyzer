@@ -5,12 +5,12 @@
  */
 
 import { logger } from './utils/logger.js';
-import { isDiscountLine, safeNumber } from './utils/dataTransforms.js';
+import './refundAttribution.js';
+import { annualRewards, isDiscountLine, safeNumber } from './utils/dataTransforms.js';
 import { getStateManager } from './core/StateManager.js';
 import { getChartService } from './services/ChartService.js';
 import { getFilterService } from './services/FilterService.js';
 import { createDefaultNormalizer } from './core/DataNormalizer.js';
-import { getCalculationService } from './services/CalculationService.js';
 import { OverviewComponent } from './components/Overview.js';
 
 const log = logger.createChild('App');
@@ -26,7 +26,6 @@ class CostcoDashboardApp {
     this.state = getStateManager();
     this.filterService = getFilterService();
     this.chartService = getChartService();
-    this.calc = getCalculationService();
     this.normalizer = createDefaultNormalizer();
     
     this.components = new Map();
@@ -327,12 +326,14 @@ class CostcoDashboardApp {
 
       log.info(`Merged: ${merged.length} total (${addedCount} new, ${skippedCount} duplicates skipped)`);
 
+      const attributed = window.attributeRefunds(merged);
       this.state.set('rawData', merged);
-      this.state.set('filteredData', merged);
+      this.state.set('attributedData', attributed);
+      this.state.set('filteredData', attributed);
       this.state.set('isDataLoaded', true);
 
-      this.processData(merged);
-      this.buildFilterUI(merged);
+      this.processData(attributed);
+      this.buildFilterUI(attributed);
 
       const baseMsg = `Loaded ${addedCount} new transaction${addedCount !== 1 ? 's' : ''} (${merged.length} total${skippedCount > 0 ? `, ${skippedCount} duplicate${skippedCount !== 1 ? 's' : ''} skipped` : ''})`;
       const msg = failedFiles.length
@@ -447,7 +448,7 @@ class CostcoDashboardApp {
 
     // Calculate derived metrics
     stats.avgTransaction = stats.visitCount > 0 ? stats.totalSpent / stats.visitCount : 0;
-    stats.estimatedRewards = this.calc.calculateRewards(Math.max(0, stats.rewardsEligible));
+    stats.estimatedRewards = annualRewards(data).reduce((sum, row) => sum + row.reward, 0);
 
     this.state.set('processedStats', stats);
     log.debug('Data processing complete', stats);
@@ -540,7 +541,7 @@ class CostcoDashboardApp {
   applyFilters() {
     log.info('Applying filters');
 
-    const rawData = this.state.get('rawData', []);
+    const rawData = this.state.get('attributedData', []);
     
     // Get selected years
     const selectedYears = new Set(

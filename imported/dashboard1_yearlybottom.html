@@ -451,7 +451,7 @@
           const amount = Number(item.amount) || 0;
  
           // Skip coupons / negative adjustments / weird lines
-          if (!item.itemNumber || unit <= 0 || amount <= 0) return;
+          if (!item.itemNumber || unit <= 0 || amount <= 0 || item.itemDescription01?.trim().startsWith('/')) return;
  
           const key =
             item.itemNumber + "|" + (item.itemDescription01 || "").trim();

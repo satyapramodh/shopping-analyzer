@@ -5,6 +5,21 @@
  * @module utils/dataTransforms
  */
 
+import { getCalculationService } from '../services/CalculationService.js';
+
+export function annualRewards(data) {
+  const totals = new Map();
+  for (const record of data) {
+    if (!record.transactionDate || record.receiptType === 'Gas Station' || record.documentType === 'FuelReceipts') continue;
+    const year = record.transactionDate.slice(0, 4);
+    totals.set(year, (totals.get(year) || 0) + safeNumber(record.subTotal ?? record.total));
+  }
+  const calc = getCalculationService();
+  return Array.from(totals, ([year, spend]) => ({
+    year, spend, reward: calc.calculateRewards(Math.max(0, spend))
+  })).sort((a, b) => b.year.localeCompare(a.year));
+}
+
 /**
  * Parse a date string into a Date object.
  * @param {string} value - String representation of date.
@@ -215,11 +230,11 @@ export function buildItemSummaries(transactions = []) {
             discountedTotal
           }
         });
-        discounts.forEach((amount, id) => applyDiscount(ensureItemEntry(summaries, id), amount));
       } else {
         applyRefund(entry, Math.abs(amount), quantity);
       }
     });
+    discounts.forEach((amount, id) => applyDiscount(ensureItemEntry(summaries, id), amount));
   });
 
   return Array.from(summaries.values()).map((entry) => ({
@@ -269,36 +284,27 @@ export function buildCategorySummaries(transactions = []) {
   const categories = new Map();
 
   transactions.forEach((record) => {
-    const monthKey = getMonthKey(record.transactionDate || '');
-    const lines = Array.isArray(record.itemArray) ? record.itemArray : [];
-
-    lines.forEach((line) => {
-      if (isDiscountLine(line.itemDescription01)) {
-        return;
-      }
-      const deptId = line.itemDepartmentNumber || 'Other';
+    const monthKey = getMonthKey(record.transactionDate);
+    receiptLines(record).items.forEach(({ line, amount, id, quantity, discount }) => {
+      const deptId = String(line.itemDepartmentNumber || 'Other');
       const entry = ensureCategoryEntry(categories, deptId, line.departmentDescription);
-      const amount = safeNumber(line.amount);
-      const name = line.itemDescription01 || line.itemNumber || 'Item';
-      const itemsMap = entry.items;
-      const existing = itemsMap.get(name) || { name, total: 0, count: 0 };
-      if (amount >= 0) {
-        entry.spend += amount;
-        existing.total += amount;
-        existing.count += 1;
-        entry.monthly.set(monthKey, (entry.monthly.get(monthKey) || 0) + amount);
-      } else {
-        const refundAmount = Math.abs(amount);
-        entry.refundAmount += refundAmount;
-        entry.returnCount += 1;
+      const net = amount - discount;
+      const product = entry.items.get(id) || { id, name: line.itemDescription01 || `Item ${id}`, total: 0, count: 0 };
+      entry.spend += net;
+      product.total += net;
+      product.count += quantity;
+      entry.monthly.set(monthKey, (entry.monthly.get(monthKey) || 0) + net);
+      if (amount < 0) {
+        entry.refundAmount -= net;
+        entry.returnCount += Math.abs(quantity);
       }
-      itemsMap.set(name, existing);
+      entry.items.set(id, product);
     });
   });
 
   return Array.from(categories.values()).map((entry) => ({
     ...entry,
-    monthly: Array.from(entry.monthly.entries()),
+    monthly: Array.from(entry.monthly.entries()).sort(([a], [b]) => a.localeCompare(b)),
     items: Array.from(entry.items.values()).sort((a, b) => b.total - a.total)
   })).sort((a, b) => b.spend - a.spend);
 }
@@ -323,10 +329,10 @@ export function collectDiscountInsights(transactions = []) {
       if (!amount) {
         return;
       }
-      const targetId = extractDiscountTarget(line.itemDescription01) || line.itemNumber || line.itemDescription01;
+      const targetId = String(extractDiscountTarget(line.itemDescription01) || line.itemNumber || line.itemDescription01);
       const entry = discountMap.get(targetId) || {
-        id: String(targetId || 'Unknown'),
-        name: line.itemDescription01 ? line.itemDescription01.replace('/', '').trim() : `Item #${targetId}`,
+        id: targetId,
+        name: line.itemDescription01.replace('/', '').trim(),
         total: 0,
         count: 0
       };
@@ -362,20 +368,22 @@ export function collectRefundInsights(transactions = []) {
 
   transactions.forEach((record) => {
     totalPurchases += Math.max(0, safeNumber(record.total));
-    const date = parseDate(record.transactionDate);
+    const date = parseDate(record.refundDate || record.transactionDate);
     receiptLines(record).items.forEach(({ line, amount, discount, quantity }) => {
       if (amount >= 0) {
         return;
       }
       const refundAmount = discount - amount;
+      const buyDate = parseDate(line.purchaseDate);
       const id = line.itemNumber || line.itemDescription01 || 'Unknown';
       const entry = {
         id: String(id),
         name: line.itemDescription01 || `Item #${id}`,
         amount: refundAmount,
         returnDate: date,
-        buyDate: null,
-        daysKept: null
+        returnDateTime: record.refundDateTime || record.transactionDateTime,
+        buyDate,
+        daysKept: buyDate && date ? Math.round((date - buyDate) / 86400000) : null
       };
       const deptId = line.itemDepartmentNumber || 'Other';
       deptMap.set(deptId, (deptMap.get(deptId) || 0) + refundAmount);
@@ -527,16 +535,18 @@ export function collectPaymentInsights(transactions = []) {
       } else {
         entry.merchSpend += amount;
       }
-      entry.yearly.set(year, (entry.yearly.get(year) || 0) + amount);
+      const period = entry.yearly.get(year) || { total: 0, rewards: 0 };
+      period.total += amount;
+      const rate = methodName.toUpperCase().includes('COSTCO VISA') ? (gas ? 0.04 : 0.02) : 0.01;
+      period.rewards += amount * rate;
+      entry.yearly.set(year, period);
     });
   });
 
   const methodList = Array.from(methods.values()).map((entry) => ({
     ...entry,
-    rewards: Math.max(0, entry.name.toUpperCase().includes('COSTCO VISA')
-      ? entry.gasSpend * 0.04 + entry.merchSpend * 0.02
-      : entry.total * 0.01),
-    yearly: Array.from(entry.yearly.entries()).sort((a, b) => a[0].localeCompare(b[0]))
+    rewards: Array.from(entry.yearly.values()).reduce((sum, row) => sum + Math.max(0, row.rewards), 0),
+    yearly: Array.from(entry.yearly, ([year, row]) => [year, row.total]).sort(([a], [b]) => a.localeCompare(b))
   })).sort((a, b) => b.total - a.total);
 
   const rewards = methodList.reduce((sum, entry) => sum + entry.rewards, 0);

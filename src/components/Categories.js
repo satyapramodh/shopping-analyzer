@@ -7,49 +7,9 @@
 import { BaseComponent } from './BaseComponent.js';
 import { logger } from '../utils/logger.js';
 import { formatMoney } from '../utils/formatters.js';
-import { buildItemSummaries, getMonthKey } from '../utils/dataTransforms.js';
+import { buildCategorySummaries } from '../utils/dataTransforms.js';
 
 const log = logger.createChild('CategoriesComponent');
-
-function summarizeDepartments(data) {
-  const departments = new Map();
-  for (const receipt of data) {
-    const month = getMonthKey(receipt.transactionDate);
-    const names = new Map();
-    if (!Array.isArray(receipt.itemArray)) continue;
-    for (const line of receipt.itemArray) {
-      if (line.departmentDescription) names.set(String(line.itemDepartmentNumber), line.departmentDescription);
-    }
-    // Match coupons and reversals on their own receipt before grouping by month.
-    for (const item of buildItemSummaries([receipt])) {
-      if (!item.departments.length) continue; // An unmatched coupon has no department.
-      const id = String(item.departments[0]);
-      if (!departments.has(id)) {
-        departments.set(id, {
-          id, name: `Dept ${id}`, spend: 0, refundAmount: 0, returnCount: 0,
-          monthly: new Map(), items: new Map()
-        });
-      }
-      const category = departments.get(id);
-      category.name = names.get(id) || category.name;
-      category.spend += item.netSpend;
-      if (item.refundCount) {
-        category.refundAmount += item.totalRefunded + Math.min(0, item.discountTotal);
-        category.returnCount += item.refundCount;
-      }
-      category.monthly.set(month, (category.monthly.get(month) || 0) + item.netSpend);
-      const product = category.items.get(item.id) || { id: item.id, name: item.name, total: 0, count: 0 };
-      product.total += item.netSpend;
-      product.count += item.unitCount - item.refundCount;
-      category.items.set(item.id, product);
-    }
-  }
-  return Array.from(departments.values(), category => ({
-    ...category,
-    monthly: Array.from(category.monthly.entries()).sort(([a], [b]) => a.localeCompare(b)),
-    items: Array.from(category.items.values()).sort((a, b) => b.total - a.total)
-  })).sort((a, b) => b.spend - a.spend);
-}
 
 /**
  * Categories component
@@ -139,7 +99,7 @@ export class CategoriesComponent extends BaseComponent {
       return;
     }
 
-    this.categories = summarizeDepartments(data);
+    this.categories = buildCategorySummaries(data);
     this.renderTable();
     this.selectedCategory = this.categories.find(category => category.id === this.selectedCategory?.id);
     this.renderDetail(this.selectedCategory);

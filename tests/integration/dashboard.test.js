@@ -51,14 +51,42 @@ describe('Dashboard', () => {
     });
   }
 
-  it('counts retained units, not coupon lines, and floors a refund year at zero rewards', async () => {
+  it('attributes a later return to the purchase filters while retaining its actual date', async () => {
     await upload([sale], [sale, returned]);
     expect(text('#status')).to.include('2 total, 1 duplicate skipped');
     expect(text('#ov-itemCount')).to.equal('1 Items');
     expect(text('#ov-totalSpent')).to.equal('$15.00');
     expect(text('#topSpendersTable tbody td:last-child')).to.include('$15.00');
-    expect(text('#rewardsTable tbody tr:first-child td:last-child')).to.equal('$0.00');
+    expect(text('#rewardsTable tbody tr:first-child td:last-child')).to.equal('$0.30');
+    expect(text('#rewardsTable tbody tr:first-child td')).to.equal('2025');
+    await frame.contentWindow.costcoApp.switchTab('refunds');
+    expect(text('#returnsTable tbody td:nth-child(2)')).to.include('2026');
+    expect(text('#returnsTable tbody td:nth-child(3)')).to.include('2025');
+    expect(text('#returnsTable tbody td:nth-child(4)')).to.include('6');
     await upload([returned]);
     expect(text('#status')).to.include('Loaded 0 new transactions');
+  });
+
+  it('caps each membership year separately and does not earn rewards on fuel', async () => {
+    await upload([
+      { transactionDate: '2024-01-12', total: 80000 },
+      { transactionDate: '2025-01-12', total: 25000 },
+      { transactionDate: '2026-01-12', total: -50 },
+      { transactionDate: '2026-01-13', total: 200, receiptType: 'Gas Station' }
+    ]);
+    expect(text('#ov-rewards')).to.equal('$1,500.00');
+    expect(text('#rewardsTable tbody td:last-child')).to.equal('$0.00');
+  });
+
+  it('relinks an earlier import by purchase location without losing the return timestamp', async () => {
+    const time = '2026-01-05T14:17:33';
+    await upload([{ ...returned, warehouseName: 'South', transactionDateTime: time }]);
+    expect(text('#ov-totalSpent')).to.equal('-$15.00');
+    await upload([sale, { ...sale, transactionBarcode: 'C', transactionDate: '2026-02-20', warehouseName: 'South' }]);
+    find('#locationFilter input[value$="South"]').click();
+    find('#applyFiltersBtn').click();
+    expect(text('#ov-totalSpent')).to.equal('$15.00');
+    await frame.contentWindow.costcoApp.switchTab('refunds');
+    expect(find('#returnsTable time').dateTime).to.equal(time);
   });
 });

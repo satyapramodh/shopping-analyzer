@@ -103,8 +103,8 @@ describe('Summary dashboard', () => {
     expect(text('#pay-total')).to.equal('$20.00');
     expect(text('#pay-methodCount')).to.equal('2');
     expect(text('#pay-topMethod')).to.equal('COSTCO VISA');
-    expect(text('#pay-citiRewards')).to.equal('$0.35');
-    expect(row('#paymentsTable')).to.deep.equal(['COSTCO VISA', 'All Time', '$15.00', '$0.30', '75.0%']);
+    expect(text('#pay-citiRewards')).to.equal('$0.65');
+    expect(row('#paymentsTable')).to.deep.equal(['COSTCO VISA', 'All Time', '$15.00', '$0.60', '75.0%']);
     expect(chart('payMethodChart').data.datasets[0].data).to.deep.equal([15, 5]);
     const history = chart('payHistoryChart').data;
     expect(history.labels).to.deep.equal(['2025', '2026']);

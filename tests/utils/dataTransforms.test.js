@@ -21,9 +21,18 @@ const refund = {
 };
 
 describe('Receipt accounting', () => {
+  it('applies an unmatched coupon once, including when it is the only line', () => {
+    const coupon = { itemDescription01: '/999', amount: -3 };
+    const items = buildItemSummaries([
+      { itemArray: [purchase.itemArray[0], purchase.itemArray[0], purchase.itemArray[0], coupon] },
+      { itemArray: [coupon] }
+    ]);
+    expect(items.find(item => item.id === '999')).to.include({ discountTotal: 6, discountCount: 2 });
+  });
   it('nets signed payments without losing the individual year balances', () => {
     const result = collectPaymentInsights([refund, purchase]);
-    expect(result).to.include({ total: 0, rewards: 0 });
+    // Unlinked returns cannot erase a different year's earned rewards.
+    expect(result).to.include({ total: 0, rewards: 0.15 });
     expect(result.methods[0].yearly).to.deep.equal([['2025', 15], ['2026', -15]]);
     expect(collectPaymentInsights([refund])).to.include({ total: -15, rewards: 0 });
   });

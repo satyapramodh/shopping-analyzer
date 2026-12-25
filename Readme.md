@@ -61,6 +61,9 @@ Or use VS Code's Live Server extension, or any static file server.
 - Use the file picker at the top to load the JSON exports. Select multiple files at once (e.g. receipts + online orders + warehouses) for the richest analysis.
 - Navigate the tabs for Overview metrics, Product Search, Category drill-downs, Discounts, Refunds, Gas, Payments, Price Analysis, Deep Analysis, and Forecast insights.
 - Toggle between dark and light themes with the button in the header.
+- Year and location filters include returns with their original purchases. The dashboards use `originalTransactionBarcode` on the return line or receipt when present; otherwise they match the latest prior purchase of the same item at the same unit price with units left. Import both purchase and return history for best results. Unmatched units stay on the refund date. The Returns table retains the actual return date; hover over the date in the modular dashboard for its original timestamp.
+- Estimated Executive rewards apply the 2% rate, $0 floor and $1,000 cap separately per calendar year. These are estimates, not a membership statement.
+- Keep [the shared return matcher](src/refundAttribution.js) in its relative location. The standalone and imported year-filter pages still open without it and display a notice that filtering uses actual refund dates and locations instead.
 - Older reference dashboards live under the imported/ directory if you want lighter views:
 	- [imported/dashboard1.html](imported/dashboard1.html) – original receipt summary.
 	- [imported/dashboard1_yearlybottom.html](imported/dashboard1_yearlybottom.html) – adds yearly spend trend.

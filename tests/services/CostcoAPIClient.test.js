@@ -133,6 +133,16 @@ describe('CostcoAPIClient', () => {
     expect(requests).to.have.length(2);
   });
 
+  it('distinguishes zero results from a listing that stops before the reported total', async () => {
+    respond({ getOnlineOrders: [] });
+    expect(await client.fetchAllOnlineOrders(startDate, endDate)).to.deep.equal([]);
+    respond({ getOnlineOrders: [{ totalNumberOfRecords: 0 }] });
+    expect(await client.fetchAllOnlineOrders(startDate, endDate)).to.deep.equal([]);
+    respond({ getOnlineOrders: [{ totalNumberOfRecords: 2, bcOrders: [{ orderNumber: 'A' }] }] });
+    respond({ getOnlineOrders: [] });
+    await rejection(client.fetchAllOnlineOrders(startDate, endDate), APIError);
+  });
+
   it('does not treat a GraphQL error as an empty order history', async () => {
     replies.push({ response: { errors: [{ message: 'Unavailable' }] } });
     await rejection(client.fetchOnlineOrders(startDate, endDate), APIError);

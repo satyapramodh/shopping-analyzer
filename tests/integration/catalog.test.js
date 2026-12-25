@@ -70,7 +70,7 @@ describe('Catalog dashboard', () => {
     expect(cells('#cat-topProductsTable')).to.deep.equal(['Tea', '$15.00']);
     expect(cells('#cat-allProductsTable')).to.deep.equal(['Tea', '111', '$15.00', '1', '$15.00']);
     const chart = frame.contentWindow.Chart.getChart(find('#cat-monthlyChart'));
-    expect(chart.data.datasets[0].data).to.deep.equal([30, -15]);
+    expect(chart.data.datasets[0].data).to.deep.equal([15]);
   });
 
   it('refreshes selected details and hides them when the department leaves the filter', async () => {
@@ -78,7 +78,7 @@ describe('Catalog dashboard', () => {
     find('#categoryListTable tbody td').click();
     find('#yearFilter input[value="2026"]').click();
     find('#applyFiltersBtn').click();
-    expect(text('#cat-refund')).to.equal('$0.00');
+    expect(text('#cat-refund')).to.equal('$15.00');
     find('#yearSelectAll').click();
     find('#locationFilter input[value$="North"]').click();
     find('#applyFiltersBtn').click();
@@ -92,7 +92,7 @@ describe('Catalog dashboard', () => {
     find('#productTable tbody td').click();
     find('#yearFilter input[value="2026"]').click();
     find('#applyFiltersBtn').click();
-    expect(text('#pd-netSpend')).to.equal('$30.00');
+    expect(text('#pd-netSpend')).to.equal('$15.00');
     find('#locationFilter input[value$="North"]').click();
     find('#applyFiltersBtn').click();
     find('#productTable tbody td').click();

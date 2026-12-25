@@ -107,7 +107,7 @@ export class CostcoAPIClient {
    * @throws {NetworkError} On network failure
    * @throws {APIError} On API error response
    */
-  async _executeQuery(query, variables = {}) {
+  async _executeQuery(query, variables) {
     this.requestCount++;
     const requestId = this.requestCount;
     
