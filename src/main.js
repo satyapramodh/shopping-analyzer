@@ -5,6 +5,7 @@
  */
 
 import { logger } from './utils/logger.js';
+import { isDiscountLine, safeNumber } from './utils/dataTransforms.js';
 import { getStateManager } from './core/StateManager.js';
 import { getChartService } from './services/ChartService.js';
 import { getFilterService } from './services/FilterService.js';
@@ -437,14 +438,16 @@ class CostcoDashboardApp {
 
       if (record.itemArray) {
         record.itemArray.forEach(item => {
-          stats.itemCount += item.unit || 1;
+          if (!isDiscountLine(item.itemDescription01)) {
+            stats.itemCount += safeNumber(item.unit ?? item.quantity, 1);
+          }
         });
       }
     });
 
     // Calculate derived metrics
     stats.avgTransaction = stats.visitCount > 0 ? stats.totalSpent / stats.visitCount : 0;
-    stats.estimatedRewards = this.calc.calculateRewards(stats.rewardsEligible);
+    stats.estimatedRewards = this.calc.calculateRewards(Math.max(0, stats.rewardsEligible));
 
     this.state.set('processedStats', stats);
     log.debug('Data processing complete', stats);

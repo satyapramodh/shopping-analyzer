@@ -36,7 +36,7 @@
     window.afterEach = afterEach;
 
     // Dynamically import test suites after Mocha setup is complete
-    Promise.all([
+    const suites = window.testModules?.map(path => import(path)) ?? [
       import('./tests/utils/formatters.test.js'),
       import('./tests/utils/logger.test.js'),
       import('./tests/utils/constants.test.js'),
@@ -47,11 +47,18 @@
       import('./tests/services/FilterService.test.js'),
       import('./tests/core/StateManager.test.js'),
       import('./tests/integration/data-flow.test.js')
-    ]).then(() => {
+    ];
+    Promise.all(suites).then(() => {
       // Run tests after all modules are loaded
-      mocha.run();
+      if (window.testPattern) mocha.grep(new RegExp(window.testPattern, 'i'));
+      mocha.run().on('fail', (test, error) => {
+        console.error('BDD failure:', test.fullTitle(), error.stack);
+      }).on('end', function () {
+        window.testResult = this.stats;
+      });
     }).catch(err => {
       console.error('Failed to load test modules:', err);
+      window.testError = err.stack;
     });
   
   </script>

@@ -1,0 +1,19 @@
+{
+  "name": "shopping-analyzer",
+  "private": true,
+  "scripts": {
+    "test": "node tests/run.cjs",
+    "coverage": "node tests/run.cjs --check"
+  },
+  "devDependencies": {
+    "chai": "4.5.0",
+    "chart.js": "^4.4.1",
+    "chartjs-chart-sankey": "0.12.0",
+    "istanbul-lib-coverage": "^3.2.2",
+    "istanbul-lib-instrument": "^6.0.3",
+    "istanbul-lib-report": "^3.0.1",
+    "istanbul-reports": "^3.1.7",
+    "mocha": "^11.7.5",
+    "playwright-core": "^1.56.0"
+  }
+}

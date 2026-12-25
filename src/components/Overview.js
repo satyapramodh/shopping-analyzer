@@ -7,6 +7,7 @@
 import { BaseComponent } from './BaseComponent.js';
 import { logger } from '../utils/logger.js';
 import { formatMoney } from '../utils/formatters.js';
+import { buildItemSummaries } from '../utils/dataTransforms.js';
 import { getCalculationService } from '../services/CalculationService.js';
 
 const log = logger.createChild('OverviewComponent');
@@ -170,7 +171,7 @@ export class OverviewComponent extends BaseComponent {
     this.currentData = data;
 
     // Build item aggregations
-    const itemStats = this.aggregateItems(data);
+    const itemStats = buildItemSummaries(data);
 
     // Update Sankey year filter options
     this.updateSankeyYearFilter(data);
@@ -485,77 +486,14 @@ export class OverviewComponent extends BaseComponent {
   }
 
   /**
-   * Aggregate item-level statistics from transaction data
-   * @private
-   * @param {Array<Object>} data - Transaction data
-   * @returns {Map<string, Object>} Map of itemId to item stats
-   */
-  aggregateItems(data) {
-    const itemMap = new Map();
-
-    data.forEach(record => {
-      if (record.itemArray) {
-        const txDiscounts = new Map();
-
-        record.itemArray.forEach(item => {
-          const description = item.itemDescription01 || '';
-          if (!description.trim().startsWith('/')) {
-            return;
-          }
-          const targetIdMatch = description.replace('/', '').trim().match(/(\d+)/);
-          if (!targetIdMatch) {
-            return;
-          }
-          const targetId = targetIdMatch[1];
-          const discountAmount = Math.abs(item.amount || 0);
-          txDiscounts.set(targetId, (txDiscounts.get(targetId) || 0) + discountAmount);
-        });
-
-        record.itemArray.forEach(item => {
-          const description = item.itemDescription01 || '';
-          if (description.trim().startsWith('/')) {
-            return;
-          }
-
-          const id = String(item.itemNumber || item.itemId || 'unknown');
-          const name = item.itemDescription01 || item.itemName || `Item #${id}`;
-          const amount = item.amount || item.lineItemPrice || 0;
-          const unit = item.unit || item.quantity || 1;
-
-          if (!itemMap.has(id)) {
-            itemMap.set(id, {
-              id,
-              name,
-              totalSpent: 0,
-              discountTotal: 0,
-              netSpent: 0,
-              count: 0
-            });
-          }
-
-          const stats = itemMap.get(id);
-          stats.totalSpent += amount;
-          if (amount > 0) {
-            stats.discountTotal += txDiscounts.get(id) || 0;
-          }
-          stats.netSpent = stats.totalSpent - stats.discountTotal;
-          stats.count += unit;
-        });
-      }
-    });
-
-    return itemMap;
-  }
-
-  /**
    * Render top spenders table
    * @private
-   * @param {Map<string, Object>} itemStats - Item statistics map
+   * @param {Object[]} itemStats - Item summaries
    */
   renderTopSpendersTable(itemStats) {
-    const items = Array.from(itemStats.values())
-      .filter(item => item.netSpent > 0)
-      .sort((a, b) => b.netSpent - a.netSpent)
+    const items = itemStats
+      .filter(item => item.netSpend > 0)
+      .sort((a, b) => b.netSpend - a.netSpend)
       .slice(0, 20);
 
     const tbody = document.querySelector('#topSpendersTable tbody');
@@ -564,12 +502,12 @@ export class OverviewComponent extends BaseComponent {
     tbody.innerHTML = items.map(item => {
       const hasDiscount = (item.discountTotal || 0) > 0;
       const finalCell = hasDiscount
-        ? `<span style="color:var(--success-color);font-weight:600;">▼ ${formatMoney(item.netSpent)}</span>`
-        : formatMoney(item.netSpent);
+        ? `<span style="color:var(--success-color);font-weight:600;">▼ ${formatMoney(item.netSpend)}</span>`
+        : formatMoney(item.netSpend);
       return `
       <tr>
         <td>${this.escapeHtml(item.name)}</td>
-        <td class="money">${formatMoney(item.totalSpent)}</td>
+        <td class="money">${formatMoney(item.totalSpent - item.totalRefunded)}</td>
         <td class="money" style="color: var(--success-color);">${hasDiscount ? '-' + formatMoney(item.discountTotal) : '-'}</td>
         <td class="money">${finalCell}</td>
       </tr>
@@ -580,10 +518,10 @@ export class OverviewComponent extends BaseComponent {
   /**
    * Render most frequent table
    * @private
-   * @param {Map<string, Object>} itemStats - Item statistics map
+   * @param {Object[]} itemStats - Item summaries
    */
   renderMostFrequentTable(itemStats) {
-    const items = Array.from(itemStats.values())
+    const items = itemStats.map(item => ({ name: item.name, count: item.unitCount - item.refundCount }))
       .filter(item => item.count > 0)
       .sort((a, b) => b.count - a.count)
       .slice(0, 20);
@@ -628,7 +566,7 @@ export class OverviewComponent extends BaseComponent {
 
     tbody.innerHTML = years.map(year => {
       const spend = yearlySpend[year];
-      const reward = this.calc.calculateRewards(spend);
+      const reward = this.calc.calculateRewards(Math.max(0, spend));
       return `
         <tr>
           <td>${year}</td>

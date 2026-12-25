@@ -375,7 +375,7 @@ async function downloadOnlineOrders() {
         try {
             var details = await getOrderDetails(orderNum);            
             if (details) {
-                detailedOrders.push(details);
+                detailedOrders.push(...(Array.isArray(details) ? details : [details]));
             } else {
                 console.warn(`Failed to get details for ${orderNum}`);
             }

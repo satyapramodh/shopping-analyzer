@@ -39,9 +39,26 @@ cd costco
 python -m http.server 8000
 
 # Open browser
-# Application: http://localhost:8000/dashboard_comprehensive.html
+# Application: http://localhost:8000/index.html
 # Tests: http://localhost:8000/test-runner.html
 ```
+
+### Automated browser tests
+
+Use Node.js 22+ and `npm ci`. On Windows the runner uses installed Edge.
+Elsewhere install Chromium with `npx playwright-core install chromium`, or
+set `BROWSER_CHANNEL` to an installed Playwright browser channel.
+
+- `npm test` discovers all `tests/**/*.test.js` Mocha/Chai suites. Use
+  `npm test -- --grep "Receipt accounting"` for a focused run.
+- `npm run coverage` also fails unless statements, branches, functions and
+  lines are all 100%. Open `coverage/index.html` to inspect missed paths.
+  The denominator includes unvisited modules, console downloaders and the
+  embedded script blocks of the five standalone dashboards.
+
+The automated runner serves synthetic tests and local libraries in an isolated
+browser without a web server or live Costco requests. The standalone test
+page above runs the original smoke subset, not the complete coverage suite.
 
 ## Project Structure
 

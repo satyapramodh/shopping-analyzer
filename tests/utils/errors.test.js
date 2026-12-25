@@ -18,6 +18,16 @@ import {
 describe('Error Classes', () => {
 
   describe('AppError', () => {
+    it('keeps diagnostics on engines without captureStackTrace', () => {
+      const capture = Error.captureStackTrace;
+      try {
+        Error.captureStackTrace = undefined;
+        expect(new AppError('Offline').toJSON()).to.include({ name: 'AppError', message: 'Offline' });
+      } finally {
+        Error.captureStackTrace = capture;
+      }
+    });
+
     it('should create error with message', () => {
       const error = new AppError('Test error');
       expect(error.message).to.equal('Test error');
@@ -67,6 +77,12 @@ describe('Error Classes', () => {
   });
 
   describe('NetworkError', () => {
+    it('provides a default message and preserves request context', () => {
+      const error = new NetworkError(undefined, { retry: true });
+      expect(error.message).to.equal('Network request failed');
+      expect(error.toJSON().context).to.deep.equal({ retry: true });
+    });
+
     it('should extend AppError', () => {
       const error = new NetworkError('Connection failed');
       expect(error).to.be.instanceOf(AppError);
@@ -81,6 +97,11 @@ describe('Error Classes', () => {
   });
 
   describe('DataValidationError', () => {
+    it('exposes the field and reason even when the rejected value is falsy', () => {
+      const details = { field: 'quantity', value: 0, reason: 'must be positive' };
+      expect(new DataValidationError('Invalid quantity', details)).to.include(details);
+    });
+
     it('should extend AppError', () => {
       const error = new DataValidationError('Invalid data');
       expect(error).to.be.instanceOf(AppError);
@@ -102,6 +123,11 @@ describe('Error Classes', () => {
   });
 
   describe('ConfigurationError', () => {
+    it('identifies the setting and reason for failure', () => {
+      expect(new ConfigurationError('delay', 'negative').message)
+        .to.equal('Configuration error for delay: negative');
+    });
+
     it('should extend AppError', () => {
       const error = new ConfigurationError('Missing config');
       expect(error).to.be.instanceOf(AppError);

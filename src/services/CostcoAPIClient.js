@@ -32,7 +32,7 @@ export class CostcoAPIClient {
    * @param {string} [config.idToken] - Bearer token for authentication
    */
   constructor(config = {}) {
-    this.apiEndpoint = config.apiEndpoint || CONSTANTS.API.ENDPOINT;
+    this.apiEndpoint = config.apiEndpoint || CONSTANTS.API.GRAPHQL_ENDPOINT;
     this.clientId = config.clientId || null;
     this.idToken = config.idToken || null;
     this.requestCount = 0;
@@ -93,7 +93,7 @@ export class CostcoAPIClient {
       'Costco.Env': 'ecom',
       'Costco.Service': 'restOrders',
       'Costco-X-Wcs-Clientid': this.clientId,
-      'Client-Identifier': CONSTANTS.API.CLIENT_IDENTIFIER,
+      'Client-Identifier': CONSTANTS.API.CLIENT_ID,
       'Costco-X-Authorization': `Bearer ${this.idToken}`
     };
   }
@@ -116,7 +116,7 @@ export class CostcoAPIClient {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.responseType = 'json';
-      xhr.timeout = CONSTANTS.API.TIMEOUT;
+      xhr.timeout = 30000;
 
       xhr.open('POST', this.apiEndpoint);
       
@@ -128,12 +128,12 @@ export class CostcoAPIClient {
 
       // Handle successful response
       xhr.onload = () => {
-        if (xhr.status === CONSTANTS.HTTP.OK) {
+        if (xhr.status === CONSTANTS.API.STATUS.OK && xhr.response && !xhr.response.errors?.length) {
           log.debug(`Request #${requestId}: Success`, { status: xhr.status });
           resolve(xhr.response);
         } else {
           const error = new APIError(
-            `API returned status ${xhr.status}`,
+            xhr.status === CONSTANTS.API.STATUS.OK ? 'Invalid GraphQL response' : `API returned status ${xhr.status}`,
             xhr.status,
             xhr.response
           );
@@ -234,20 +234,23 @@ export class CostcoAPIClient {
     log.info('Fetching all online orders', { startDate, endDate, pageSize });
     
     let pageNumber = 1;
-    let allOrders = [];
+    const allOrders = [];
     let totalRecords = 0;
 
     while (true) {
       const ordersData = await this.fetchOnlineOrders(startDate, endDate, pageNumber, pageSize);
       
       if (!ordersData) {
+        if (allOrders.length < totalRecords) throw new APIError('Incomplete order history', 200, ordersData);
         break;
       }
 
-      totalRecords = ordersData.totalNumberOfRecords;
-      if (ordersData.bcOrders) {
-        allOrders = allOrders.concat(ordersData.bcOrders);
+      totalRecords = Number(ordersData.totalNumberOfRecords);
+      if (!Number.isSafeInteger(totalRecords) || totalRecords < 0 ||
+          (!ordersData.bcOrders?.length && allOrders.length < totalRecords)) {
+        throw new APIError('Incomplete order history', 200, ordersData);
       }
+      allOrders.push(...(ordersData.bcOrders ?? []));
 
       log.debug(`Progress: ${allOrders.length}/${totalRecords} orders fetched`);
 
@@ -309,8 +312,9 @@ let _instance = null;
 
 export function getAPIClient() {
   if (!_instance) {
-    _instance = new CostcoAPIClient();
-    _instance.loadCredentialsFromStorage();
+    const client = new CostcoAPIClient();
+    client.loadCredentialsFromStorage();
+    _instance = client;
   }
   return _instance;
 }

@@ -216,7 +216,8 @@ const QUERIES = {
 function triggerDownload(data, filename) {
     const a = document.createElement('a');
     a.download = filename;
-    a.href = window.URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'text/plain' }));
+    const receipts = data.map(({ membershipNumber, ...receipt }) => receipt);
+    a.href = window.URL.createObjectURL(new Blob([JSON.stringify(receipts, null, 2)], { type: 'text/plain' }));
     a.target = '_blank';
     document.body.appendChild(a);
     a.click();

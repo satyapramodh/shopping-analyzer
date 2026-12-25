@@ -105,6 +105,10 @@ export function formatDate(date) {
  * formatYearMonth('2024-01-15');            // Returns "2024-01"
  */
 export function formatYearMonth(date) {
+    // Date-only ISO strings otherwise parse at UTC midnight, shifting west of UTC.
+    if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+        date = `${date.trim()}T00:00:00`;
+    }
     const dateObj = date instanceof Date ? date : new Date(date);
     
     if (isNaN(dateObj.getTime())) {
@@ -209,11 +213,6 @@ export function normalizeLocation(name) {
         return match[1];
     }
     
-    // If it's just a number, return it
-    if (/^\d+$/.test(trimmed)) {
-        return trimmed;
-    }
-    
     // If no number found, return cleaned string
     return trimmed.toLowerCase().replace(/\s+/g, ' ');
 }
@@ -222,7 +221,8 @@ export function normalizeLocation(name) {
  * Truncates text to a maximum length with ellipsis
  * 
  * @param {string} text - Text to truncate
- * @param {number} maxLength - Maximum length including ellipsis
+ * @param {number} maxLength - Maximum length including the suffix
+ * @param {string} [suffix='...'] - Truncation marker, clipped to fit
  * @returns {string} Truncated text
  * 
  * @example
@@ -230,18 +230,13 @@ export function normalizeLocation(name) {
  * truncateText("Short", 10);                     // Returns "Short"
  */
 export function truncateText(text, maxLength, suffix = '...') {
-    if (text === null || text === undefined) {
-        throw new TypeError('truncateText: text must be a string');
-    }
     if (typeof text !== 'string') {
         throw new TypeError('truncateText: text must be a string');
     }
     if (text.length <= maxLength) {
         return text;
     }
-    // Truncate to maxLength - keep the substring as-is including any trailing spaces
-    const truncated = text.substring(0, maxLength);
-    return truncated + suffix;
+    return text.substring(0, maxLength - suffix.length) + suffix.substring(0, maxLength);
 }
 
 /**
@@ -256,20 +251,13 @@ export function truncateText(text, maxLength, suffix = '...') {
  */
 export function formatRelativeTime(timestamp) {
     const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
-    const now = new Date();
-    const diffMs = now - date;
-    const diffSec = Math.floor(diffMs / 1000);
-    const diffMin = Math.floor(diffSec / 60);
-    const diffHr = Math.floor(diffMin / 60);
-    const diffDay = Math.floor(diffHr / 24);
-
-    if (diffDay > 0) {
-        return `${diffDay} day${diffDay !== 1 ? 's' : ''} ago`;
-    } else if (diffHr > 0) {
-        return `${diffHr} hour${diffHr !== 1 ? 's' : ''} ago`;
-    } else if (diffMin > 0) {
-        return `${diffMin} minute${diffMin !== 1 ? 's' : ''} ago`;
-    } else {
-        return 'just now';
+    const diffMs = Date.now() - date;
+    for (const [unit, duration] of [['day', 86400000], ['hour', 3600000], ['minute', 60000]]) {
+        const count = Math.floor(Math.abs(diffMs) / duration);
+        if (count > 0) {
+            const label = `${count} ${unit}${count === 1 ? '' : 's'}`;
+            return diffMs < 0 ? `in ${label}` : `${label} ago`;
+        }
     }
+    return 'just now';
 }

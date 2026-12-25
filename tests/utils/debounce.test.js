@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect } from '../setup.js';
-import { debounce } from '../../src/utils/debounce.js';
+import { debounce, throttle } from '../../src/utils/debounce.js';
 
 describe('Debounce', () => {
 
@@ -75,6 +75,31 @@ describe('Debounce', () => {
     expect(callCount).to.equal(1); // Called synchronously
   });
 
+  it('flushes the latest pending call once with its receiver and arguments', () => {
+    const calls = [];
+    const search = debounce(function (query) {
+      calls.push([this, query]);
+      return query;
+    }, 50);
+    const panel = { search };
+    search('old');
+    panel.search('new');
+    expect(search.flush()).to.equal('new');
+    search.flush();
+    expect(calls).to.deep.equal([[panel, 'new']]);
+  });
+
+  it('can replace pending arguments but never replays cancelled work', () => {
+    const calls = [];
+    const search = debounce(query => calls.push(query), 50);
+    search('old');
+    search.flush('replacement');
+    search('cancelled');
+    search.cancel();
+    search.flush();
+    expect(calls).to.deep.equal(['replacement']);
+  });
+
   it('should handle immediate option', () => {
     let callCount = 0;
     const fn = () => { callCount++; };
@@ -85,6 +110,45 @@ describe('Debounce', () => {
 
     debounced();
     expect(callCount).to.equal(1); // Subsequent calls debounced
+  });
+
+  describe('Throttle', () => {
+    it('rejects non-functions and invalid delays', () => {
+      expect(() => throttle(null, 20)).to.throw(TypeError);
+      expect(() => throttle(() => {}, -1)).to.throw(TypeError);
+      expect(() => throttle(() => {}, '20')).to.throw(TypeError);
+    });
+
+    it('runs immediately and coalesces a burst into one trailing call', async () => {
+      const calls = [];
+      const panel = {
+        id: 'results',
+        update: throttle(function (value) { calls.push([this.id, value]); }, 20)
+      };
+      panel.update(1);
+      panel.update(2);
+      panel.update(2);
+      expect(calls).to.deep.equal([['results', 1]]);
+      await new Promise(resolve => setTimeout(resolve, 40));
+      expect(calls).to.deep.equal([['results', 1], ['results', 2]]);
+    });
+
+    it('discards a stale trailing call if a new window starts before the timer runs', async () => {
+      const calls = [];
+      const update = throttle(value => calls.push(value), 20);
+      const now = Date.now;
+      try {
+        Date.now = () => 100;
+        update('first');
+        update('queued');
+        Date.now = () => 120;
+        update('new');
+      } finally {
+        Date.now = now;
+      }
+      await new Promise(resolve => setTimeout(resolve, 40));
+      expect(calls).to.deep.equal(['first', 'new']);
+    });
   });
 
   it('should preserve this context', (done) => {

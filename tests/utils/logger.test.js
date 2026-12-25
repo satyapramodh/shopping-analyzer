@@ -3,8 +3,8 @@
  * @module tests/utils/logger
  */
 
-import { describe, it, expect, beforeEach, afterEach } from '../setup.js';
-import { logger, LogLevel } from '../../src/utils/logger.js';
+import { describe, it, expect } from '../setup.js';
+import { createLogger, logger, Logger, LogLevel } from '../../src/utils/logger.js';
 
 describe('Logger', () => {
 
@@ -18,6 +18,38 @@ describe('Logger', () => {
   });
 
   describe('Basic logging', () => {
+    it('records the original error type, stack and module namespace', () => {
+      const error = new TypeError('Bad amount');
+      const original = console.error;
+      let entry, logged;
+      try {
+        console.error = (message, details) => { logged = details; };
+        entry = createLogger('Totals').error('Processing failed', error);
+      } finally {
+        console.error = original;
+      }
+      expect(logged).to.include({ errorName: 'TypeError', errorMessage: 'Bad amount' });
+      expect(entry).to.include({
+        namespace: 'Totals', level: LogLevel.ERROR, errorName: 'TypeError',
+        errorMessage: 'Bad amount', errorStack: error.stack
+      });
+    });
+
+    it('falls back to console.log when the requested console method is unavailable', () => {
+      const { debug, log } = console;
+      const calls = [];
+      try {
+        console.debug = undefined;
+        console.log = (...args) => calls.push(args);
+        new Logger().debug('Started', { count: 2 });
+      } finally {
+        Object.assign(console, { debug, log });
+      }
+      expect(calls).to.have.length(1);
+      expect(calls[0][0]).to.include('[DEBUG] [App] Started');
+      expect(calls[0][1]).to.deep.equal({ count: 2 });
+    });
+
     it('should have logging methods', () => {
       expect(logger.debug).to.be.a('function');
       expect(logger.info).to.be.a('function');
@@ -66,9 +98,10 @@ describe('Logger', () => {
     });
 
     it('should disable logging', () => {
-      logger.disable();
-      expect(logger.isEnabled()).to.be.false;
-      logger.enable(); // Re-enable for other tests
+      const local = createLogger('Muted');
+      local.disable();
+      expect(local.isEnabled()).to.be.false;
+      expect(local.error('Ignored')).to.be.undefined;
     });
 
     it('should enable logging', () => {
@@ -83,14 +116,19 @@ describe('Logger', () => {
     });
 
     it('should filter logs below threshold', () => {
-      const originalLevel = logger.getLevel();
-      
-      logger.setLevel(LogLevel.WARN);
-      expect(() => logger.debug('Should not log')).to.not.throw();
-      expect(() => logger.info('Should not log')).to.not.throw();
-      expect(() => logger.warn('Should log')).to.not.throw();
-      
-      logger.setLevel(originalLevel); // Restore
+      const local = createLogger('Filters');
+      local.setLevel(LogLevel.WARN);
+      expect(local.debug('Ignored')).to.be.undefined;
+      expect(local.info('Ignored')).to.be.undefined;
+      expect(local.warn('Shown')).to.include({ message: 'Shown', levelName: 'warn' });
+    });
+
+    it('rejects invalid thresholds without changing the current level', () => {
+      const local = createLogger('Filters');
+      for (const level of ['info', -1, 4]) {
+        expect(() => local.setLevel(level)).to.throw(TypeError);
+      }
+      expect(local.getLevel()).to.equal(LogLevel.DEBUG);
     });
 
     it('should get current level', () => {

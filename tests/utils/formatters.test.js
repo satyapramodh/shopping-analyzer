@@ -62,6 +62,7 @@ describe('Formatters', () => {
     it('should throw TypeError for invalid input', () => {
       expect(() => formatDate('invalid')).to.throw(TypeError);
       expect(() => formatDate(null)).to.throw(TypeError);
+      expect(() => formatDate({})).to.throw(TypeError);
     });
   });
 
@@ -77,6 +78,14 @@ describe('Formatters', () => {
 
     it('should handle single-digit months correctly', () => {
       expect(formatYearMonth('2024-01-15')).to.equal('2024-01');
+    });
+
+    it('rejects unparseable dates', () => {
+      expect(() => formatYearMonth('bad date')).to.throw(TypeError);
+    });
+
+    it('keeps date-only purchases in their original calendar month', () => {
+      expect(formatYearMonth('2024-01-01')).to.equal('2024-01');
     });
   });
 
@@ -102,6 +111,11 @@ describe('Formatters', () => {
   });
 
   describe('formatNumber', () => {
+    it('rejects non-numeric values', () => {
+      expect(() => formatNumber(NaN)).to.throw(TypeError);
+      expect(() => formatNumber('10')).to.throw(TypeError);
+    });
+
     it('should format numbers with thousand separators', () => {
       expect(formatNumber(1234567)).to.equal('1,234,567');
       expect(formatNumber(1000)).to.equal('1,000');
@@ -131,6 +145,12 @@ describe('Formatters', () => {
       expect(normalizeLocation(null)).to.equal('Unknown');
       expect(normalizeLocation(undefined)).to.equal('Unknown');
       expect(normalizeLocation('')).to.equal('Unknown');
+      expect(normalizeLocation('   ')).to.equal('Unknown');
+      expect(normalizeLocation(123)).to.equal('Unknown');
+    });
+
+    it('normalizes case and whitespace for names without a warehouse number', () => {
+      expect(normalizeLocation('  North   WEST  ')).to.equal('north west');
     });
 
     it('should extract warehouse number from various formats', () => {
@@ -139,20 +159,45 @@ describe('Formatters', () => {
     });
   });
 
+  describe('formatRelativeTime', () => {
+    it('uses the largest elapsed whole unit and pluralizes it', () => {
+      const now = Date.now();
+      expect(formatRelativeTime(new Date(now))).to.equal('just now');
+      for (const [minutes, expected] of [
+        [1, '1 minute ago'], [59, '59 minutes ago'],
+        [60, '1 hour ago'], [1439, '23 hours ago'],
+        [1440, '1 day ago'], [2880, '2 days ago']
+      ]) {
+        expect(formatRelativeTime(now - minutes * 60000)).to.equal(expected);
+      }
+    });
+
+    it('describes upcoming events rather than reporting them as just now', () => {
+      expect(formatRelativeTime(Date.now() + 25 * 3600000)).to.equal('in 1 day');
+    });
+  });
+
   describe('truncateText', () => {
     it('should truncate long text correctly', () => {
       const long = 'This is a very long text that needs truncation';
-      expect(truncateText(long, 20)).to.equal('This is a very long...');
+      expect(truncateText(long, 20)).to.equal('This is a very lo...');
     });
 
     it('should not truncate short text', () => {
       const short = 'Short text';
       expect(truncateText(short, 20)).to.equal('Short text');
+      expect(truncateText(short, 10)).to.equal('Short text');
     });
 
     it('should handle custom suffix', () => {
       const text = 'Long text here';
-      expect(truncateText(text, 10, '...')).to.equal('Long text ...');
+      expect(truncateText(text, 10, '…')).to.equal('Long text…');
+      expect(truncateText(text, 4, '')).to.equal('Long');
+    });
+
+    it('clips the suffix when the entire budget is shorter than it', () => {
+      expect(truncateText('Long', 2)).to.equal('..');
+      expect(truncateText('Long', 0)).to.equal('');
     });
 
     it('should throw TypeError for invalid input', () => {

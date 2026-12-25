@@ -193,7 +193,6 @@ export class PaymentsComponent extends BaseComponent {
       return;
     }
     const rows = this.summary.methods.map((method) => {
-      const rewardEstimate = this.estimateRewards(method);
       const share = this.summary.total ? ((method.total / this.summary.total) * 100) : 0;
       const yearlyRows = (method.yearly || []).slice().reverse().map(([year, amount]) => `
         <tr>
@@ -209,7 +208,7 @@ export class PaymentsComponent extends BaseComponent {
           <td>${method.name}</td>
           <td>All Time</td>
           <td class="money">${formatMoney(method.total)}</td>
-          <td class="money">${formatMoney(rewardEstimate)}</td>
+          <td class="money">${formatMoney(method.rewards)}</td>
           <td>${share.toFixed(1)}%</td>
         </tr>
         ${yearlyRows}
@@ -218,19 +217,4 @@ export class PaymentsComponent extends BaseComponent {
     this.tableBody.innerHTML = rows || '<tr><td colspan="5">No payment data</td></tr>';
   }
 
-  /**
-   * Estimate rewards for a payment method.
-   * @param {Object} method - Method entry.
-   * @returns {number} Reward estimate.
-   * @private
-   */
-  estimateRewards(method) {
-    const name = method.name.toUpperCase();
-    if (name.includes('COSTCO VISA')) {
-      const gas = method.gasSpend || 0;
-      const merch = method.merchSpend || 0;
-      return (gas * 0.04) + (merch * 0.02);
-    }
-    return (method.total || 0) * 0.01;
-  }
 }

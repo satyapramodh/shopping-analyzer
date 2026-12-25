@@ -48,24 +48,18 @@ export class Logger {
     /**
      * Internal logging method
      * @private
-     * @param {string} level - Log level
+     * @param {number} level - Log level
      * @param {string} message - Log message
      * @param {Object} [context={}] - Additional context
      */
     _log(level, message, context = {}) {
-        if (!this.enabled) return;
+        if (!this.enabled || level < this.minLevel) return;
 
-        // Convert string level to number for comparison
-        const levelValue = typeof level === 'string' ? 
-            Object.values(LEVEL_NAMES).indexOf(level) : level;
-        
-        if (levelValue < this.minLevel) return;
-
-        const levelName = LEVEL_NAMES[levelValue] || LEVEL_NAMES[level] || 'info';
+        const levelName = LEVEL_NAMES[level];
         const timestamp = new Date().toISOString();
         const logEntry = {
             timestamp,
-            level: levelValue,
+            level,
             levelName,
             namespace: this.namespace,
             message,
@@ -88,7 +82,7 @@ export class Logger {
      * @example
      * logger.debug('Processing receipt', { receiptId: 123 });
      */
-    debug(message, context = {}) {
+    debug(message, context) {
         return this._log(LogLevel.DEBUG, message, context);
     }
 
@@ -99,7 +93,7 @@ export class Logger {
      * @example
      * logger.info('Data loaded successfully', { recordCount: 500 });
      */
-    info(message, context = {}) {
+    info(message, context) {
         return this._log(LogLevel.INFO, message, context);
     }
 
@@ -110,7 +104,7 @@ export class Logger {
      * @example
      * logger.warn('Missing warehouse data', { warehouseId: 847 });
      */
-    warn(message, context = {}) {
+    warn(message, context) {
         return this._log(LogLevel.WARN, message, context);
     }
 
@@ -121,7 +115,7 @@ export class Logger {
      * @example
      * logger.error('API request failed', error);
      */
-    error(message, error = {}) {
+    error(message, error) {
         const context = error instanceof Error
             ? {
                 errorMessage: error.message,

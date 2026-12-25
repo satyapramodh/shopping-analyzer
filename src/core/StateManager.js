@@ -104,7 +104,10 @@ export class StateManager {
     newState[key] = value;
 
     // Save to history
-    if (!this._paused && this._history.length < this._maxHistorySize) {
+    if (!this._paused) {
+      if (this._history.length === this._maxHistorySize) {
+        this._history.shift();
+      }
       this._history.push({
         timestamp: Date.now(),
         key,
@@ -278,13 +281,13 @@ export class StateManager {
    * Subscribe to changes for a specific state key
    * @param {string} key - State key to observe
    * @param {Observer} observer - Callback function(newValue, oldValue, key)
-   * @returns {Function} The observer function (can be used to unsubscribe)
+   * @returns {Function} Cleanup function. Call it directly or pass the original observer to unsubscribe.
    * @throws {DataValidationError} If key or observer is invalid
    * @example
-   * const callback = state.subscribe('user', (newUser, oldUser) => {
+   * const cleanup = state.subscribe('user', (newUser, oldUser) => {
    *   console.log('User changed:', newUser);
    * });
-   * // Later: state.unsubscribe('user', callback)
+   * // Later: cleanup()
    */
   subscribe(key, observer) {
     if (!key || typeof key !== 'string') {
@@ -311,7 +314,7 @@ export class StateManager {
   /**
    * Unsubscribe from a specific state key
    * @param {string} key - State key
-   * @param {Observer} observer - Observer function to remove
+   * @param {Observer} observer - Original callback passed to subscribe, not the returned cleanup
    * @returns {boolean} True if observer was removed, false if not found
    */
   unsubscribe(key, observer) {
@@ -335,13 +338,12 @@ export class StateManager {
 
   /**
    * Subscribe to all state changes (global observer)
-   * @param {Function} observer - Callback function(newState, oldState, changedKey)
+   * @param {Function} observer - Receives (key, value) for single changes,
+   *   (state, null, null) for batches or (state, oldState, null) for resets.
    * @returns {Function} Unsubscribe function
    * @throws {DataValidationError} If observer is invalid
    * @example
-   * state.subscribeAll((newState, oldState, key) => {
-   *   console.log(`State changed at ${key}:`, newState);
-   * });
+   * const cleanup = state.subscribeAll((...change) => console.log(...change));
    */
   subscribeAll(observer) {
     if (typeof observer !== 'function') {

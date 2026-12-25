@@ -16,7 +16,7 @@
  * @param {Function} func - The function to debounce
  * @param {number} wait - The number of milliseconds to delay
  * @param {boolean} [immediate=false] - If true, trigger function on leading edge instead of trailing
- * @returns {Function} Debounced function with cancel method
+ * @returns {Function} Debounced function with cancel and flush methods
  * 
  * @example
  * // Debounce search input
@@ -44,24 +44,22 @@ export function debounce(func, wait, immediate = false) {
     }
 
     let timeout = null;
+    let pending;
 
     const debounced = function (...args) {
-        const context = this;
-        
-        const later = function () {
+        const callNow = immediate && timeout === null;
+        clearTimeout(timeout);
+        pending = () => {
             timeout = null;
+            pending = undefined;
             if (!immediate) {
-                func.apply(context, args);
+                return func.apply(this, args);
             }
         };
-
-        const callNow = immediate && !timeout;
-        
-        clearTimeout(timeout);
-        timeout = setTimeout(later, wait);
+        timeout = setTimeout(pending, wait);
 
         if (callNow) {
-            func.apply(context, args);
+            func.apply(this, args);
         }
     };
 
@@ -69,18 +67,18 @@ export function debounce(func, wait, immediate = false) {
      * Cancels any pending execution
      */
     debounced.cancel = function () {
-        if (timeout !== null) {
-            clearTimeout(timeout);
-            timeout = null;
-        }
+        clearTimeout(timeout);
+        timeout = null;
+        pending = undefined;
     };
 
     /**
-     * Immediately invokes the function and cancels pending execution
+     * Runs the pending call once, or invokes with explicit replacement arguments.
      */
     debounced.flush = function (...args) {
+        const invoke = pending;
         debounced.cancel();
-        return func.apply(this, args);
+        return args.length ? func.apply(this, args) : invoke?.();
     };
 
     return debounced;

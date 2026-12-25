@@ -153,8 +153,32 @@ function applyRefund(entry, amount, quantity) {
  */
 function applyDiscount(entry, amount) {
   entry.discountTotal += amount;
-  entry.discountCount += 1;
+  if (amount > 0) entry.discountCount += 1;
   entry.netSpend = entry.totalSpent - entry.totalRefunded - entry.discountTotal;
+}
+
+// A positive coupon line reverses savings on a return. Match each coupon
+// once, even when the receipt lists a product on several lines.
+function receiptLines(record) {
+  const lines = Array.isArray(record.itemArray) ? record.itemArray : [];
+  const discounts = new Map();
+  const items = [];
+  for (const line of lines) {
+    const description = line.itemDescription01;
+    const amount = safeNumber(line.amount ?? line.lineItemPrice);
+    if (isDiscountLine(description)) {
+      const id = extractDiscountTarget(description);
+      if (id) discounts.set(id, (discounts.get(id) || 0) - amount);
+    } else {
+      const id = String(line.itemNumber || line.itemId || description || 'Unknown');
+      items.push({ line, id, amount, quantity: normalizeQuantity(line.unit ?? line.quantity) });
+    }
+  }
+  for (const item of items) {
+    item.discount = discounts.get(item.id) || 0;
+    discounts.delete(item.id);
+  }
+  return { items, discounts };
 }
 
 /**
@@ -163,49 +187,21 @@ function applyDiscount(entry, amount) {
  * @returns {Array<Object>} Array of item summaries.
  */
 export function buildItemSummaries(transactions = []) {
-  const items = new Map();
+  const summaries = new Map();
 
   transactions.forEach((record) => {
     const date = parseDate(record.transactionDate);
     const warehouse = record.warehouseName || 'Unknown';
-    const itemLines = Array.isArray(record.itemArray) ? record.itemArray : [];
-
-    // First pass: collect per-transaction discounts keyed by target item ID
-    const txDiscounts = new Map();
-    itemLines.forEach((line) => {
-      const description = line.itemDescription01 || '';
-      if (isDiscountLine(description)) {
-        const targetId = extractDiscountTarget(description);
-        if (targetId) {
-          const discountAmount = Math.abs(safeNumber(line.amount));
-          txDiscounts.set(targetId, (txDiscounts.get(targetId) || 0) + discountAmount);
-        }
-      }
-    });
-
-    // Second pass: process regular items and apply discounts
-    itemLines.forEach((line) => {
-      const description = line.itemDescription01 || '';
-      const amount = safeNumber(line.amount);
-      const quantity = normalizeQuantity(line.unit);
+    const { items, discounts } = receiptLines(record);
+    items.forEach(({ line, id, amount, quantity, discount }) => {
+      const description = line.itemDescription01 || line.itemName;
       const dept = line.itemDepartmentNumber || 'Other';
-
-      if (isDiscountLine(description)) {
-        const targetId = extractDiscountTarget(description);
-        if (targetId) {
-          const discountEntry = ensureItemEntry(items, targetId);
-          applyDiscount(discountEntry, Math.abs(amount));
-        }
-        return;
-      }
-
-      const id = String(line.itemNumber || description || Math.random());
-      const entry = ensureItemEntry(items, id, description);
+      const entry = ensureItemEntry(summaries, id, description);
       entry.departments.add(dept);
+      if (discount) applyDiscount(entry, discount);
 
       if (amount >= 0) {
         const unitPrice = safeNumber(line.unitPrice, quantity ? amount / quantity : amount);
-        const discount = txDiscounts.get(id) || 0;
         const discountedTotal = amount - discount;
         applyPurchase(entry, amount, quantity, {
           date,
@@ -219,13 +215,14 @@ export function buildItemSummaries(transactions = []) {
             discountedTotal
           }
         });
+        discounts.forEach((amount, id) => applyDiscount(ensureItemEntry(summaries, id), amount));
       } else {
         applyRefund(entry, Math.abs(amount), quantity);
       }
     });
   });
 
-  return Array.from(items.values()).map((entry) => ({
+  return Array.from(summaries.values()).map((entry) => ({
     ...entry,
     departments: Array.from(entry.departments),
     purchaseEvents: entry.purchaseEvents.sort((a, b) => {
@@ -322,7 +319,7 @@ export function collectDiscountInsights(transactions = []) {
       if (!isDiscountLine(line.itemDescription01)) {
         return;
       }
-      const amount = Math.abs(safeNumber(line.amount));
+      const amount = -safeNumber(line.amount);
       if (!amount) {
         return;
       }
@@ -334,10 +331,10 @@ export function collectDiscountInsights(transactions = []) {
         count: 0
       };
       entry.total += amount;
-      entry.count += 1;
+      if (amount > 0) entry.count += 1;
       discountMap.set(entry.id, entry);
       totalSaved += amount;
-      discountCount += 1;
+      if (amount > 0) discountCount += 1;
     });
   });
 
@@ -366,17 +363,11 @@ export function collectRefundInsights(transactions = []) {
   transactions.forEach((record) => {
     totalPurchases += Math.max(0, safeNumber(record.total));
     const date = parseDate(record.transactionDate);
-    const lines = Array.isArray(record.itemArray) ? record.itemArray : [];
-
-    lines.forEach((line) => {
-      if (isDiscountLine(line.itemDescription01)) {
-        return;
-      }
-      const amount = safeNumber(line.amount);
+    receiptLines(record).items.forEach(({ line, amount, discount, quantity }) => {
       if (amount >= 0) {
         return;
       }
-      const refundAmount = Math.abs(amount);
+      const refundAmount = discount - amount;
       const id = line.itemNumber || line.itemDescription01 || 'Unknown';
       const entry = {
         id: String(id),
@@ -388,7 +379,7 @@ export function collectRefundInsights(transactions = []) {
       };
       const deptId = line.itemDepartmentNumber || 'Other';
       deptMap.set(deptId, (deptMap.get(deptId) || 0) + refundAmount);
-      const isReturn = normalizeQuantity(line.unit) < 0;
+      const isReturn = quantity < 0;
       if (isReturn) {
         returns.push(entry);
         totalReturned += refundAmount;
@@ -516,7 +507,7 @@ export function collectPaymentInsights(transactions = []) {
     const gas = isGasRecord(record);
     record.tenderArray.forEach((tender) => {
       const methodName = tender.tenderDescription || 'Unknown';
-      const amount = Math.abs(safeNumber(tender.amountTender));
+      const amount = safeNumber(tender.amountTender);
       total += amount;
       if (!methods.has(methodName)) {
         methods.set(methodName, {
@@ -542,18 +533,13 @@ export function collectPaymentInsights(transactions = []) {
 
   const methodList = Array.from(methods.values()).map((entry) => ({
     ...entry,
+    rewards: Math.max(0, entry.name.toUpperCase().includes('COSTCO VISA')
+      ? entry.gasSpend * 0.04 + entry.merchSpend * 0.02
+      : entry.total * 0.01),
     yearly: Array.from(entry.yearly.entries()).sort((a, b) => a[0].localeCompare(b[0]))
   })).sort((a, b) => b.total - a.total);
 
-  const estimateRewards = (entry) => {
-    const name = entry.name.toUpperCase();
-    if (name.includes('COSTCO VISA')) {
-      return (entry.gasSpend * 0.04) + (entry.merchSpend * 0.02);
-    }
-    return entry.total * 0.01;
-  };
-
-  const rewards = methodList.reduce((sum, entry) => sum + estimateRewards(entry), 0);
+  const rewards = methodList.reduce((sum, entry) => sum + entry.rewards, 0);
 
   return {
     total,

@@ -3,10 +3,15 @@
  * @module tests/utils/memoize
  */
 
-import { describe, it, expect, beforeEach } from '../setup.js';
+import { describe, it, expect } from '../setup.js';
 import { memoize, memoizeWithTTL, memoizeLRU } from '../../src/utils/memoize.js';
 
 describe('Memoize', () => {
+  it('rejects non-callable inputs before creating caches', () => {
+    expect(() => memoize(null)).to.throw(TypeError);
+    expect(() => memoizeWithTTL(null, 100)).to.throw(TypeError);
+    expect(() => memoizeLRU(null, 2)).to.throw(TypeError);
+  });
 
   describe('memoize', () => {
     it('should cache function results', () => {
@@ -51,6 +56,10 @@ describe('Memoize', () => {
       memoized({ id: 1, name: 'B' }); // Different object, same id
       
       expect(callCount).to.equal(1);
+      expect(memoized.has({ id: 1 })).to.be.true;
+      expect(memoized.delete({ id: 1 })).to.be.true;
+      memoized({ id: 1, name: 'C' });
+      expect(callCount).to.equal(2);
     });
 
     it('should have clear method', () => {
@@ -87,6 +96,13 @@ describe('Memoize', () => {
   });
 
   describe('memoizeWithTTL', () => {
+    it('can invalidate cached results before expiry', () => {
+      const cached = memoizeWithTTL(() => ({}), 60000);
+      const first = cached();
+      cached.clear();
+      expect(cached()).not.to.equal(first);
+    });
+
     it('should cache results with time-to-live', (done) => {
       let callCount = 0;
       const fn = () => {
@@ -117,6 +133,17 @@ describe('Memoize', () => {
   });
 
   describe('memoizeLRU', () => {
+    it('invalidates specific argument combinations or the entire cache', () => {
+      const cached = memoizeLRU(() => ({}), 2);
+      const first = cached(1, 2);
+      const second = cached(2, 1);
+      expect(cached.delete(1, 2)).to.be.true;
+      expect(cached(1, 2)).not.to.equal(first);
+      expect(cached(2, 1)).to.equal(second);
+      cached.clear();
+      expect(cached.size()).to.equal(0);
+    });
+
     it('should evict oldest entry when at capacity', () => {
       const fn = (x) => x * 2;
       const memoized = memoizeLRU(fn, 3); // Max 3 entries
